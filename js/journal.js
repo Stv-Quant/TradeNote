@@ -1,5 +1,6 @@
 // Diario de trading: operaciones, capturas, estadísticas.
-import { db, uid, settings, esc, num, money, cls, modal, toast, lightbox, lineChart, localInput, shrinkImage, fmtDate } from './util.js';
+import { db, uid, settings, esc, num, money, cls, modal, toast, lightbox, localInput, shrinkImage, fmtDate } from './util.js';
+import { equityChart, barsHTML, moneyShort } from './charts.js';
 
 const EMOTIONS = ['Tranquilo', 'Confiado', 'Ansioso', 'FOMO', 'Venganza', 'Miedo', 'Aburrido', 'Euforia'];
 const MISTAKES = ['Sin plan', 'Entrada temprana', 'Entrada tarde', 'Moví el SL', 'Cerré antes', 'Sobreapalancado', 'Contra tendencia', 'Operé noticia', 'Sobreoperé'];
@@ -58,6 +59,7 @@ export function stats(trades) {
 
 // ---------------------------------------------------------------- vista
 let filt = { month: new Date().toISOString().slice(0, 7), symbol: '', result: '', origin: '', q: '' };
+let jTab = 'ops'; // ops | estudio
 const urls = new Map(); // id imagen -> URL
 async function imgURL(id) {
   if (urls.has(id)) return urls.get(id);
@@ -82,6 +84,7 @@ export async function renderJournal(view) {
 
   view.innerHTML = `
     <div class="page-head"><div><h1 class="page-title">Diario</h1><p class="page-sub">Cada operación con su captura, su plan y su lección</p></div><span class="spacer"></span>
+      <div class="seg jtabs" id="jTabs"><button type="button" data-v="ops" class="${jTab === 'ops' ? 'on' : ''}">Operaciones</button><button type="button" data-v="estudio" class="${jTab === 'estudio' ? 'on' : ''}">📊 Estudio</button></div>
       <button class="btn primary d-only" id="jNew"><svg class="ic"><use href="#i-plus"/></svg>Operación</button></div>
     <div class="filters" style="margin-bottom:16px">
       <select id="fMonth"><option value="">Todos los meses</option>${months.map(m => `<option ${m === filt.month ? 'selected' : ''} value="${m}">${monthName(m)}</option>`).join('')}</select>
@@ -101,40 +104,49 @@ export async function renderJournal(view) {
       ${stat('Esperanza', s.expectancy === null ? '–' : money(s.expectancy), 'Por operación', cls(s.expectancy))}
       ${stat('Máx. drawdown', money(s.maxDD), 'Sobre el P&L del filtro', s.maxDD < 0 ? 'down' : '')}
     </div>
-
-    ${botVsManual(list)}
-
-    <div class="grid g2" style="margin-top:14px">
-      <div class="card"><div class="section-title">Curva de resultados</div><canvas class="chart" id="eqChart"></canvas></div>
+    <div id="jBody"></div>`;
+  const jb = view.querySelector('#jBody');
+  if (jTab === 'estudio') { jb.innerHTML = studyHTML(list); }
+  else {
+    jb.innerHTML = `${botVsManual(list)}
+    <div class="grid eqgrid" style="margin-top:14px">
+      <div class="card"><div class="row" style="margin-bottom:6px"><div class="section-title" style="margin:0">Curva de resultados</div><span class="spacer"></span>
+        <span class="dim" style="font-size:12.5px">${s.n} operaciones · <b class="${cls(s.total)}">${money(s.total)}</b></span></div><div id="eqChart"></div></div>
       <div class="card"><div class="section-title">${filt.month ? monthName(filt.month) : 'Mes actual'} por día</div><div id="heat"></div></div>
     </div>
 
-    <div class="section-title" style="margin-top:22px">Operaciones (${list.length})</div>
-    <div class="trades" id="tList">${list.length ? '' : `<div class="empty card">Aún no hay operaciones aquí. Pulsa <b>+ Operación</b> o importa desde MT5.</div>`}</div>`;
+    <div class="row" style="margin:22px 0 10px"><div class="section-title" style="margin:0">Operaciones (${list.length})</div><span class="spacer"></span><span class="dim mouse-only" style="font-size:12.5px">📷 Arrastra una captura sobre una operación para agregarla</span></div>
+    <div class="trades" id="tList">${list.length ? '' : `<div class="empty card">Aún no hay operaciones aquí. Pulsa <b>+</b> para registrar una.</div>`}</div>`;
 
-  lineChart(view.querySelector('#eqChart'), s.curve, { color: s.total >= 0 ? '#3ddc84' : '#ff5b5b' });
-  view.querySelector('#heat').innerHTML = heatmap(all, filt.month || new Date().toISOString().slice(0, 7));
+    equityChart(view.querySelector('#eqChart'), curvePoints(list));
+    view.querySelector('#heat').innerHTML = heatmap(all, filt.month || new Date().toISOString().slice(0, 7));
 
-  const tl = view.querySelector('#tList');
-  for (const t of list) {
-    const p = netPnl(t), r = rMultiple(t);
-    const el = document.createElement('div');
-    el.className = `trade ${t.status === 'open' ? '' : p > 0 ? 'win' : p < 0 ? 'loss' : ''}${isBot(t) ? ' is-bot' : ''}`;
-    el.innerHTML = `<div class="${avClass(t)}">${isBot(t) ? '🤖' : esc((t.symbol || '?').slice(0, 3))}</div>
-      <div><div class="t1"><span class="sym">${esc(t.symbol || '—')}</span><span class="side ${t.side}">${t.side === 'sell' ? 'VENTA' : 'COMPRA'}</span>
-        ${t.status === 'open' ? '<span class="chip">abierta</span>' : ''}${t.setup ? `<span class="chip">${esc(t.setup)}</span>` : ''}
-        ${originBadge(t)}${(t.tags || []).map(x => `<span class="chip">#${esc(x)}</span>`).join('')}</div>
-        <div class="t2">${t.date ? fmtDate(new Date(t.date), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
-          ${t.size ? ` · ${esc(t.size)} lotes` : ''}${t.entry ? ` · ${esc(t.entry)} → ${esc(t.exit || '…')}` : ''}${t.emotion ? ` · ${esc(t.emotion)}` : ''}
-          ${t.notes ? ` · <span class="dim">${esc(t.notes.slice(0, 90))}${t.notes.length > 90 ? '…' : ''}</span>` : ''}</div>
-        <div class="thumbs"></div></div>
-      <div class="pnl ${cls(p)}">${p === null ? (t.status === 'open' ? '<span class="chip">abierta</span>' : '–') : money(p)}<small>${r === null ? '' : num(r) + 'R'}</small></div>`;
-    el.onclick = () => openTrade(t.id, () => renderJournal(view));
-    tl.appendChild(el);
-    const th = el.querySelector('.thumbs');
-    for (const id of (t.images || []).slice(0, 4)) {
-      const u = await imgURL(id);
-      if (u) th.insertAdjacentHTML('beforeend', `<img src="${u}" alt="">`);
+    const tl = view.querySelector('#tList');
+    for (const t of list) {
+      const p = netPnl(t), r = rMultiple(t);
+      const el = document.createElement('div');
+      el.className = `trade ${t.status === 'open' ? '' : p > 0 ? 'win' : p < 0 ? 'loss' : ''}${isBot(t) ? ' is-bot' : ''}`;
+      el.innerHTML = `<div class="${avClass(t)}">${isBot(t) ? '🤖' : esc((t.symbol || '?').slice(0, 3))}</div>
+        <div><div class="t1"><span class="sym">${esc(t.symbol || '—')}</span><span class="side ${t.side}">${t.side === 'sell' ? 'VENTA' : 'COMPRA'}</span>
+          ${t.status === 'open' ? '<span class="chip">abierta</span>' : ''}${t.setup ? `<span class="chip">${esc(t.setup)}</span>` : ''}
+          ${originBadge(t)}${(t.tags || []).map(x => `<span class="chip">#${esc(x)}</span>`).join('')}</div>
+          <div class="t2">${t.date ? fmtDate(new Date(t.date), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+            ${t.size ? ` · ${esc(t.size)} lotes` : ''}${t.entry ? ` · ${esc(t.entry)} → ${esc(t.exit || '…')}` : ''}${t.emotion ? ` · ${esc(t.emotion)}` : ''}
+            ${t.notes ? ` · <span class="dim">${esc(t.notes.slice(0, 90))}${t.notes.length > 90 ? '…' : ''}</span>` : ''}</div>
+          <div class="thumbs"></div></div>
+        <div class="pnl ${cls(p)}">${p === null ? (t.status === 'open' ? '<span class="chip">abierta</span>' : '–') : money(p)}<small>${r === null ? '' : num(r) + 'R'}</small></div>
+        <button type="button" class="shotbtn ${(t.images || []).length ? '' : 'need'}" title="Agregar captura">📷${(t.images || []).length ? '' : '<span>+</span>'}</button>`;
+      el.onclick = e => { if (e.target.closest('.shotbtn,.thumbs img')) return; openTrade(t.id, () => renderJournal(view)); };
+      el.querySelector('.shotbtn').onclick = () => pickShots(t, () => renderJournal(view));
+      el.ondragover = e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) { e.preventDefault(); el.classList.add('over'); } };
+      el.ondragleave = () => el.classList.remove('over');
+      el.ondrop = e => { e.preventDefault(); el.classList.remove('over'); addShots(t, [...e.dataTransfer.files], () => renderJournal(view)); };
+      tl.appendChild(el);
+      const th = el.querySelector('.thumbs');
+      for (const id of (t.images || []).slice(0, 4)) {
+        const u = await imgURL(id);
+        if (u) { const im = document.createElement('img'); im.src = u; im.alt = ''; im.onclick = () => lightbox(u); th.appendChild(im); }
+      }
     }
   }
 
@@ -145,6 +157,150 @@ export async function renderJournal(view) {
   view.querySelector('#fOri').onchange = e => { filt.origin = e.target.value; re(); };
   view.querySelector('#fQ').onchange = e => { filt.q = e.target.value; re(); };
   view.querySelector('#jNew').onclick = () => openTrade(null, re);
+  view.querySelectorAll('#jTabs button').forEach(b => b.onclick = () => { jTab = b.dataset.v; re(); });
+}
+
+// puntos de la curva en orden cronológico
+export function curvePoints(list) {
+  const closed = list.filter(t => t.status !== 'open' && netPnl(t) !== null && t.date).sort((a, b) => a.date.localeCompare(b.date));
+  let acc = 0;
+  return closed.map(t => { const p = netPnl(t); acc += p; return { v: +acc.toFixed(2), p, t: new Date(t.date), label: `${t.symbol || '—'} ${t.side === 'sell' ? 'venta' : 'compra'}${isBot(t) ? ' 🤖' : ''}` }; });
+}
+
+// ---------------------------------------------------------------- capturas rápidas (sin abrir el formulario)
+function pickShots(t, done) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+  inp.onchange = () => addShots(t, [...inp.files], done);
+  inp.click();
+}
+async function addShots(t, files, done) {
+  files = files.filter(f => f.type.startsWith('image/'));
+  if (!files.length) return;
+  toast('Guardando captura…');
+  try {
+    const ids = [];
+    for (const f of files) {
+      const id = uid();
+      await db.put('images', { id, tradeId: t.id, blob: await shrinkImage(f), created: new Date().toISOString() });
+      ids.push(id);
+    }
+    const cur = (await db.get('trades', t.id)) || t;
+    await db.put('trades', { ...cur, images: [...(cur.images || []), ...ids], updated: new Date().toISOString() });
+    toast(ids.length > 1 ? `${ids.length} capturas agregadas` : 'Captura agregada');
+    done && done();
+  } catch (e) { toast('No se pudo guardar: ' + e.message, 4000); }
+}
+
+// ---------------------------------------------------------------- estudio de las operaciones
+const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+function group(list, keyFn, { order, min = 1 } = {}) {
+  const g = new Map();
+  for (const t of list) {
+    const keys = [].concat(keyFn(t)).filter(k => k !== undefined && k !== null && k !== '');
+    for (const k of keys) {
+      const x = g.get(k) || { label: k, v: 0, n: 0, w: 0 };
+      const p = netPnl(t); x.v += p; x.n++; if (p > 0) x.w++;
+      g.set(k, x);
+    }
+  }
+  let rows = [...g.values()].filter(r => r.n >= min).map(r => ({ ...r, v: +r.v.toFixed(2), win: (r.w / r.n) * 100 }));
+  if (order) rows.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+  else rows.sort((a, b) => b.v - a.v);
+  return rows;
+}
+function streaks(closed) {
+  let w = 0, l = 0, bw = 0, bl = 0;
+  for (const t of closed) { const p = netPnl(t); if (p > 0) { w++; l = 0; bw = Math.max(bw, w); } else if (p < 0) { l++; w = 0; bl = Math.max(bl, l); } }
+  return { bw, bl };
+}
+function studyHTML(list) {
+  const closed = list.filter(t => t.status !== 'open' && netPnl(t) !== null && t.date).sort((a, b) => a.date.localeCompare(b.date));
+  if (closed.length < 3) return `<div class="card big" style="margin-top:14px"><div class="empty">Necesito al menos 3 operaciones cerradas en este filtro para estudiarlas.</div></div>`;
+  const s = stats(closed);
+  const hourOf = t => new Date(t.date).getHours();
+  const byDay = group(closed, t => DIAS[new Date(t.date).getDay()], { order: DIAS.slice(1).concat(DIAS[0]) });
+  const byHour = group(closed, t => String(hourOf(t)).padStart(2, '0') + ':00', { order: Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0') + ':00') });
+  const bySym = group(closed, t => t.symbol || '—').slice(0, 8);
+  const bySide = group(closed, t => (t.side === 'sell' ? 'Ventas' : 'Compras'));
+  const byOrigin = group(closed, t => (isBot(t) ? '🤖 Bot' : '✋ Manual'));
+  const bySetup = group(closed, t => t.setup);
+  const byEmo = group(closed, t => t.emotion);
+  const byMis = group(closed, t => t.mistakes || []).sort((a, b) => a.v - b.v);
+  const durMin = closed.filter(t => t.closeDate).map(t => (new Date(t.closeDate) - new Date(t.date)) / 60000).filter(x => x >= 0 && x < 60 * 24 * 60);
+
+  // conclusiones automáticas
+  const ins = [];
+  const big = arr => arr.filter(r => r.n >= 2);
+  const best = rows => big(rows).sort((a, b) => b.v - a.v)[0], worst = rows => big(rows).sort((a, b) => a.v - b.v)[0];
+  const bd = best(byDay), wd = worst(byDay);
+  if (bd && bd.v > 0) ins.push(['up', `Tu mejor día es el <b>${bd.label.toLowerCase()}</b>: ${money(bd.v)} en ${bd.n} operaciones (${num(bd.win, 0)}% ganadoras).`]);
+  if (wd && wd.v < 0 && wd !== bd) ins.push(['down', `Los <b>${wd.label.toLowerCase()}</b> te cuestan ${money(wd.v)}. Revisa si operas peor ese día o redúcelo.`]);
+  const bs = best(bySym), ws = worst(bySym.length ? group(closed, t => t.symbol || '—') : []);
+  if (bs && bs.v > 0) ins.push(['up', `Donde más ganas: <b>${esc(bs.label)}</b> (${money(bs.v)}, ${num(bs.win, 0)}% ganadoras).`]);
+  if (ws && ws.v < 0) ins.push(['down', `Donde más pierdes: <b>${esc(ws.label)}</b> (${money(ws.v)} en ${ws.n} operaciones).`]);
+  const bh = best(byHour), wh = worst(byHour);
+  if (bh && bh.v > 0) ins.push(['up', `Tu mejor hora para entrar: <b>${bh.label}</b> (${money(bh.v)}).`]);
+  if (wh && wh.v < 0) ins.push(['down', `Entrar a las <b>${wh.label}</b> te ha restado ${money(wh.v)}.`]);
+  if (s.avgW && s.avgL) {
+    const ratio = s.avgW / Math.abs(s.avgL);
+    const need = 100 / (1 + ratio);
+    ins.push([ratio >= 1 ? 'up' : 'warn', `Ganas ${money(s.avgW)} en promedio y pierdes ${money(s.avgL)}: ratio <b>1:${num(ratio, 2)}</b>. Con eso necesitas más de <b>${num(need, 0)}%</b> de acierto para ganar; tienes ${num(s.winRate, 0)}%.`]);
+  }
+  // después de una pérdida
+  let afterL = 0, afterLW = 0;
+  for (let i = 1; i < closed.length; i++) if (netPnl(closed[i - 1]) < 0) { afterL++; if (netPnl(closed[i]) > 0) afterLW++; }
+  if (afterL >= 3) {
+    const r = (afterLW / afterL) * 100;
+    if (r < s.winRate - 8) ins.push(['warn', `Después de perder aciertas solo el <b>${num(r, 0)}%</b> (normalmente ${num(s.winRate, 0)}%). Ojo con el trading de venganza: haz una pausa tras una pérdida.`]);
+    else ins.push(['up', `Después de una pérdida mantienes la calma: aciertas ${num(r, 0)}% en la siguiente.`]);
+  }
+  const sd = bySide.length === 2 ? bySide : null;
+  if (sd && Math.abs(sd[0].v - sd[1].v) > Math.abs(s.total) * 0.3) ins.push(['', `Te va mejor en <b>${sd[0].label.toLowerCase()}</b> (${money(sd[0].v)}) que en ${sd[1].label.toLowerCase()} (${money(sd[1].v)}).`]);
+  if (byMis[0] && byMis[0].v < 0) ins.push(['down', `El error que más te cuesta: <b>${esc(byMis[0].label)}</b> (${money(byMis[0].v)} en ${byMis[0].n} operaciones).`]);
+  const st = streaks(closed);
+  ins.push(['', `Racha máxima: <b>${st.bw}</b> ganadoras seguidas y <b>${st.bl}</b> perdedoras seguidas.`]);
+  const withShot = closed.filter(t => (t.images || []).length).length;
+  if (withShot / closed.length < 0.5) ins.push(['warn', `Solo ${withShot} de ${closed.length} operaciones tienen captura. Toca 📷 en cada una: revisar el gráfico es donde más se aprende.`]);
+
+  const card = (title, html, sub = '') => `<div class="card study"><div class="row" style="margin-bottom:12px"><div class="section-title" style="margin:0">${title}</div><span class="spacer"></span><span class="dim" style="font-size:11.5px">${sub}</span></div>${html}</div>`;
+  const dist = (() => {
+    const pn = closed.map(netPnl);
+    const lo = Math.min(...pn), hi = Math.max(...pn);
+    const nb = Math.min(12, Math.max(5, Math.round(Math.sqrt(pn.length)) + 2));
+    const w = (hi - lo) / nb || 1;
+    const bins = Array.from({ length: nb }, (_, i) => ({ a: lo + i * w, n: 0 }));
+    pn.forEach(p => bins[Math.min(nb - 1, Math.floor((p - lo) / w))].n++);
+    const mx = Math.max(...bins.map(b => b.n));
+    return `<div class="hist">${bins.map(b => `<div class="hb" title="${moneyShort(b.a)} a ${moneyShort(b.a + w)}: ${b.n} operaciones"><i class="${b.a + w / 2 >= 0 ? 'up' : 'down'}" style="height:${(b.n / mx) * 100}%"></i></div>`).join('')}</div>
+      <div class="hist-ax"><span>${moneyShort(lo)}</span><span>0</span><span>${moneyShort(hi)}</span></div>`;
+  })();
+  const avgDur = durMin.length ? durMin.reduce((a, b) => a + b, 0) / durMin.length : null;
+  const fmtDur = m => (m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${num(m / 60, 1)} h` : `${num(m / 1440, 1)} días`);
+
+  return `
+    <div class="card big insights" style="margin-top:14px">
+      <div class="section-title">Lo que dicen tus ${closed.length} operaciones</div>
+      <ul>${ins.map(([c, t]) => `<li class="${c}">${t}</li>`).join('')}</ul>
+      <div class="kpis">
+        <div><span>Ganancia media</span><b class="up">${s.avgW ? money(s.avgW) : '–'}</b></div>
+        <div><span>Pérdida media</span><b class="down">${s.avgL ? money(s.avgL) : '–'}</b></div>
+        <div><span>Duración media</span><b>${avgDur === null ? '–' : fmtDur(avgDur)}</b></div>
+        <div><span>Mejor operación</span><b class="up">${money(Math.max(...closed.map(netPnl)))}</b></div>
+        <div><span>Peor operación</span><b class="down">${money(Math.min(...closed.map(netPnl)))}</b></div>
+      </div>
+    </div>
+    <div class="grid g2 studygrid" style="margin-top:14px">
+      ${card('Por día de la semana', barsHTML(byDay), 'P&L · ops · % ganadoras')}
+      ${card('Por hora de entrada', barsHTML(byHour), 'tu hora local')}
+      ${card('Por activo', barsHTML(bySym), 'los 8 principales')}
+      ${card('Distribución de resultados', dist, 'cuántas operaciones en cada rango')}
+      ${card('Compras vs. ventas', barsHTML(bySide))}
+      ${byOrigin.length > 1 ? card('Bot vs. manual', barsHTML(byOrigin)) : ''}
+      ${card('Por setup', barsHTML(bySetup, { empty: 'Anota el setup en tus operaciones (Más detalles) para ver cuál funciona.' }))}
+      ${card('Por emoción', barsHTML(byEmo, { empty: 'Marca cómo te sentías en cada operación para ver cuánto te cuesta.' }))}
+      ${card('Errores y su costo', barsHTML(byMis, { empty: 'Marca tus errores en cada operación y aquí verás cuánto te cuesta cada uno.' }))}
+    </div>`;
 }
 
 function botVsManual(list) {
@@ -190,46 +346,79 @@ export async function openTrade(id, onDone, preset = {}) {
   const imgs = [...(t.images || [])];
 
   const opt = (arr, v) => `<option value=""></option>` + arr.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const recent = [...new Set((await db.all('trades')).sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(x => x.symbol).filter(Boolean))];
+  const symChips = [...new Set([...recent, 'XAUUSD', 'EURUSD', 'US30', 'NAS100', 'GBPUSD', 'BTCUSD'])].slice(0, 7);
+  const pv = parseFloat(t.pnl);
+  const res = t.status === 'open' ? 'open' : !isNaN(pv) && pv < 0 ? 'loss' : 'win';
+  const hasDetails = !!(t.entry || t.sl || t.setup || t.emotion || (t.mistakes || []).length);
   const { el, close } = modal(`
     <div class="mh"><h2>${id ? 'Editar operación' : 'Nueva operación'}</h2>
       ${id ? '<button class="btn danger sm" id="tDel">Eliminar</button>' : ''}<button class="btn ghost" data-close>✕</button></div>
-    <div class="form">
-      <label class="f">Fecha y hora<input type="datetime-local" id="date" value="${esc(t.date)}"></label>
-      <label class="f">Activo<input id="symbol" list="symList" placeholder="XAUUSD, EURUSD, USDCOP…" value="${esc(t.symbol)}"></label>
-      <div class="f">Dirección<div class="seg" id="side"><button type="button" data-v="buy" class="buy ${t.side !== 'sell' ? 'on' : ''}">Compra</button><button type="button" data-v="sell" class="sell ${t.side === 'sell' ? 'on' : ''}">Venta</button></div></div>
-      <div class="f">Quién operó<div class="seg" id="origin"><button type="button" data-v="manual" class="${t.origin !== 'bot' ? 'on' : ''}">✋ Yo</button><button type="button" data-v="bot" class="bot ${t.origin === 'bot' ? 'on' : ''}">🤖 Bot</button></div></div>
-      <div class="f">Estado<div class="seg" id="status"><button type="button" data-v="closed" class="${t.status !== 'open' ? 'on' : ''}">Cerrada</button><button type="button" data-v="open" class="${t.status === 'open' ? 'on' : ''}">Abierta</button></div></div>
-      <label class="f">Entrada<input id="entry" type="number" step="any" value="${esc(t.entry ?? '')}"></label>
-      <label class="f">Stop loss<input id="sl" type="number" step="any" value="${esc(t.sl ?? '')}"></label>
-      <label class="f">Take profit<input id="tp" type="number" step="any" value="${esc(t.tp ?? '')}"></label>
-      <label class="f">Salida<input id="exit" type="number" step="any" value="${esc(t.exit ?? '')}"></label>
-      <label class="f">Lotes / tamaño<input id="size" type="number" step="any" value="${esc(t.size ?? '')}"></label>
-      <label class="f">Resultado (${esc(st.currency)})<input id="pnl" type="number" step="any" value="${esc(t.pnl ?? '')}" placeholder="+120 o -45"></label>
-      <label class="f">Comisiones / swap<input id="fees" type="number" step="any" value="${esc(t.fees ?? '')}"></label>
-      <div class="f">R calculado<div class="mono" id="rOut" style="padding:9px 0;font-weight:700">–</div></div>
-      <label class="f">Setup<input id="setup" list="setupList" value="${esc(t.setup || '')}"></label>
-      <label class="f">Temporalidad<select id="timeframe">${opt(['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1'], t.timeframe)}</select></label>
-      <label class="f">Sesión<select id="session">${opt(SESSIONS, t.session)}</select></label>
-      <label class="f">Emoción<select id="emotion">${opt(EMOTIONS, t.emotion)}</select></label>
-      <div class="f c2">Errores<div class="row" id="mistakes" style="gap:6px">${MISTAKES.map(m => `<button type="button" class="chip ${(t.mistakes || []).includes(m) ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}</button>`).join('')}</div></div>
-      <div class="f">Calidad de ejecución<div class="stars" id="rating">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-r="${i}" class="${i <= (t.rating || 0) ? 'on' : ''}">★</button>`).join('')}</div></div>
-      <label class="f">Etiquetas<input id="tags" placeholder="noticia, A+, …" value="${esc((t.tags || []).join(', '))}"></label>
-      <label class="f c4">Notas (plan, por qué entré, qué aprendí)<textarea id="notes">${esc(t.notes || '')}</textarea></label>
-      <div class="c4">
-        <div class="drop" id="drop"><span class="mouse-only">📷 Arrastra capturas aquí, pégalas con <b>Ctrl+V</b> o <u>haz clic para elegir</u></span><span class="touch-only">📷 Toca para agregar capturas de la galería o la cámara</span>
+    <div class="qform">
+      <div class="q">
+        <div class="ql">¿Qué operaste?</div>
+        <input id="symbol" class="qsym" list="symList" placeholder="XAUUSD" value="${esc(t.symbol)}" autocomplete="off" autocapitalize="characters">
+        <div class="row qchips" id="symChips">${symChips.map(x => `<button type="button" class="chip ${x === t.symbol ? 'on' : ''}" data-s="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      </div>
+      <div class="q qrow">
+        <div class="seg big" id="side"><button type="button" data-v="buy" class="buy ${t.side !== 'sell' ? 'on' : ''}">▲ Compra</button><button type="button" data-v="sell" class="sell ${t.side === 'sell' ? 'on' : ''}">▼ Venta</button></div>
+        <div class="seg big" id="origin"><button type="button" data-v="manual" class="${t.origin !== 'bot' ? 'on' : ''}">✋ Yo</button><button type="button" data-v="bot" class="bot ${t.origin === 'bot' ? 'on' : ''}">🤖 Bot</button></div>
+      </div>
+      <div class="q">
+        <div class="ql">¿Cómo te fue?</div>
+        <div class="seg big res" id="res"><button type="button" data-v="win" class="buy ${res === 'win' ? 'on' : ''}">Gané</button><button type="button" data-v="loss" class="sell ${res === 'loss' ? 'on' : ''}">Perdí</button><button type="button" data-v="open" class="${res === 'open' ? 'on' : ''}">Abierta</button></div>
+        <div class="qamt" id="amtBox"><span class="cur" id="amtSign">${res === 'loss' ? '−' : '+'}${st.currency === 'USD' ? '$' : ''}</span><input id="amt" type="text" inputmode="decimal" placeholder="0" value="${isNaN(pv) ? '' : esc(String(Math.abs(pv)).replace('.', ','))}"><span class="dim">${esc(st.currency)}</span></div>
+      </div>
+      <div class="q">
+        <div class="drop" id="drop"><span class="mouse-only">📷 <b>Captura del gráfico</b> · arrástrala, pégala con <b>Ctrl+V</b> o <u>haz clic</u></span><span class="touch-only">📷 <b>Agregar captura</b> del gráfico (galería o cámara)</span>
           <input type="file" id="file" accept="image/*" multiple hidden></div>
         <div class="shots" id="shots"></div>
       </div>
+      <div class="q"><textarea id="notes" rows="3" placeholder="¿Por qué entraste? ¿Qué aprendiste?">${esc(t.notes || '')}</textarea></div>
+      <div class="q qdate"><span>📅</span><input type="datetime-local" id="date" value="${esc(t.date)}"></div>
+
+      <details class="more" ${hasDetails ? 'open' : ''}><summary>Más detalles <span class="dim">· precios, setup, emoción, errores</span></summary>
+        <div class="form">
+          <label class="f">Entrada<input id="entry" type="number" step="any" inputmode="decimal" value="${esc(t.entry ?? '')}"></label>
+          <label class="f">Stop loss<input id="sl" type="number" step="any" inputmode="decimal" value="${esc(t.sl ?? '')}"></label>
+          <label class="f">Take profit<input id="tp" type="number" step="any" inputmode="decimal" value="${esc(t.tp ?? '')}"></label>
+          <label class="f">Salida<input id="exit" type="number" step="any" inputmode="decimal" value="${esc(t.exit ?? '')}"></label>
+          <label class="f">Lotes<input id="size" type="number" step="any" inputmode="decimal" value="${esc(t.size ?? '')}"></label>
+          <label class="f">Comisiones / swap<input id="fees" type="number" step="any" inputmode="decimal" value="${esc(t.fees ?? '')}"></label>
+          <div class="f c2">R de la operación<div class="mono" id="rOut" style="padding:9px 0;font-weight:700">–</div></div>
+          <label class="f">Setup<input id="setup" list="setupList" value="${esc(t.setup || '')}"></label>
+          <label class="f">Temporalidad<select id="timeframe">${opt(['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1'], t.timeframe)}</select></label>
+          <label class="f">Sesión<select id="session">${opt(SESSIONS, t.session)}</select></label>
+          <label class="f">Emoción<select id="emotion">${opt(EMOTIONS, t.emotion)}</select></label>
+          <div class="f c4">Errores<div class="row" id="mistakes" style="gap:6px">${MISTAKES.map(m => `<button type="button" class="chip ${(t.mistakes || []).includes(m) ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}</button>`).join('')}</div></div>
+          <div class="f c2">Calidad de ejecución<div class="stars" id="rating">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-r="${i}" class="${i <= (t.rating || 0) ? 'on' : ''}">★</button>`).join('')}</div></div>
+          <label class="f c2">Etiquetas<input id="tags" placeholder="noticia, A+, …" value="${esc((t.tags || []).join(', '))}"></label>
+        </div>
+      </details>
     </div>
     <datalist id="symList">${['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'USDCOP', 'US30', 'NAS100', 'SPX500', 'BTCUSD', 'USOIL', 'GBPJPY', 'AUDUSD', 'USDCAD'].map(x => `<option>${x}</option>`).join('')}</datalist>
     <datalist id="setupList">${st.setups.map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
-    <div class="mfoot"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="tSave">Guardar operación</button></div>`,
+    <div class="mfoot"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="tSave">Guardar</button></div>`,
   { onClose: () => document.removeEventListener('paste', onPaste) });
 
   const $ = s => el.querySelector(s);
   const segVal = s => $(s + ' .on')?.dataset.v;
   el.querySelectorAll('.seg').forEach(sg => sg.querySelectorAll('button').forEach(b => b.onclick = () => { sg.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); calcR(); }));
   el.querySelectorAll('#mistakes .chip').forEach(b => b.onclick = () => b.classList.toggle('on'));
+  el.querySelectorAll('#symChips .chip').forEach(b => b.onclick = () => { $('#symbol').value = b.dataset.s; el.querySelectorAll('#symChips .chip').forEach(x => x.classList.toggle('on', x === b)); });
+  const syncRes = () => {
+    const r = segVal('#res');
+    $('#amtBox').classList.toggle('hide', r === 'open');
+    $('#amtBox').classList.toggle('loss', r === 'loss');
+    $('#amtSign').textContent = (r === 'loss' ? '−' : '+') + (st.currency === 'USD' ? '$' : '');
+  };
+  el.querySelectorAll('#res button').forEach(b => b.addEventListener('click', syncRes));
+  $('#amt').addEventListener('input', () => {
+    const v = $('#amt').value;
+    if (v.trim().startsWith('-')) { $('#amt').value = v.replace('-', ''); el.querySelectorAll('#res button').forEach(x => x.classList.toggle('on', x.dataset.v === 'loss')); syncRes(); }
+  });
+  syncRes();
+  if (!id) setTimeout(() => { if (!matchMedia('(hover: none)').matches) $('#symbol').focus(); }, 60);
   el.querySelectorAll('#rating button').forEach(b => b.onclick = () => el.querySelectorAll('#rating button').forEach(x => x.classList.toggle('on', +x.dataset.r <= +b.dataset.r)));
   const calcR = () => {
     const r = rMultiple({ entry: $('#entry').value, sl: $('#sl').value, exit: $('#exit').value, side: segVal('#side') });
@@ -277,12 +466,18 @@ export async function openTrade(id, onDone, preset = {}) {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); };
   drawShots();
 
+  const pnlOut = () => {
+    const r = segVal('#res'), a = parseFloat($('#amt').value.replace(/\s/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
+    if (r === 'open' || isNaN(a)) return r === 'open' ? (t.status === 'open' ? t.pnl || '' : '') : '';
+    return String(r === 'loss' ? -Math.abs(a) : Math.abs(a));
+  };
   $('#tSave').onclick = async () => {
     const v = s => $(s).value.trim();
+    if (!v('#symbol')) { $('#symbol').focus(); toast('Escribe o elige el activo'); return; }
     const upd = {
       ...t,
-      date: v('#date'), symbol: v('#symbol').toUpperCase(), side: segVal('#side'), status: segVal('#status'), origin: segVal('#origin'),
-      entry: v('#entry'), sl: v('#sl'), tp: v('#tp'), exit: v('#exit'), size: v('#size'), pnl: v('#pnl'), fees: v('#fees'),
+      date: v('#date') || localInput(), symbol: v('#symbol').toUpperCase(), side: segVal('#side'), status: segVal('#res') === 'open' ? 'open' : 'closed', origin: segVal('#origin'),
+      entry: v('#entry'), sl: v('#sl'), tp: v('#tp'), exit: v('#exit'), size: v('#size'), pnl: pnlOut(), fees: v('#fees'),
       setup: v('#setup'), timeframe: v('#timeframe'), session: v('#session'), emotion: v('#emotion'),
       mistakes: [...el.querySelectorAll('#mistakes .on')].map(b => b.dataset.m),
       rating: el.querySelectorAll('#rating .on').length,

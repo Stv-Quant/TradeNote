@@ -1,7 +1,7 @@
 // Service worker: la app funciona sin conexión; los datos de /api/ siempre intentan la red primero.
-const CACHE = 'tradenote-v3';
+const CACHE = 'tradenote-v4';
 const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/util.js', 'js/journal.js', 'js/calendar.js',
-  'js/events-kb.js', 'js/macro.js', 'js/mt5.js', 'js/vendor/qrcode.mjs', 'fonts/inter.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'js/events-kb.js', 'js/macro.js', 'js/mt5.js', 'js/charts.js', 'js/vendor/qrcode.mjs', 'fonts/inter.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
