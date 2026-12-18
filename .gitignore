@@ -3,3 +3,5 @@ datos/
 __pycache__/
 *.pyc
 _site/
+build/
+dist/

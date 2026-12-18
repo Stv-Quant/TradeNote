@@ -158,7 +158,7 @@ async function renderSettings(v) {
       <div class="card big">
         <div class="section-title">Instalar como app</div>
         <p class="muted" style="margin-top:0;line-height:1.6">PC: en Chrome o Edge pulsa el ícono de instalar en la barra de direcciones. Celular: menú del navegador → “Agregar a la pantalla de inicio”.</p>
-        <button class="btn" id="bInstall" ${deferredPrompt ? '' : 'disabled'}>Instalar ahora</button>
+        <div class="row"><button class="btn" id="bInstall" ${deferredPrompt ? '' : 'disabled'}>Instalar ahora</button>${isPC() && (await hasServer()) ? '<button class="btn danger" id="bQuit">Cerrar TradeNote en este PC</button>' : ''}</div>
       </div>
     </div>`;
   v.querySelector('#sSave').onclick = () => {
@@ -172,6 +172,7 @@ async function renderSettings(v) {
     try { const n = await importBackup(e.target.files[0]); toast(`${n} operaciones restauradas`); renderSettings(v); } catch (err) { toast('Error: ' + err.message); }
   };
   renderSync(v.querySelector('#syncCard'), () => renderSettings(v));
+  v.querySelector('#bQuit')?.addEventListener('click', async () => { await fetch('/api/quit').catch(() => {}); document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#8f877c;font-family:Inter,sans-serif">TradeNote se cerró. Ábrelo de nuevo desde el escritorio.</div>'; });
   v.querySelector('#bInstall').onclick = async () => { if (deferredPrompt) { deferredPrompt.prompt(); deferredPrompt = null; } };
 }
 

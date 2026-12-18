@@ -28,10 +28,14 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-CACHE_DIR = os.path.join(ROOT, "cache")
+FROZEN = getattr(sys, "frozen", False)  # True cuando corre como TradeNote.exe (instalador)
+# ROOT: archivos de la app (html, js, css). HOME: tus datos y la cache.
+ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+HOME = os.environ.get("TRADENOTE_HOME") or (
+    os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "TradeNote") if FROZEN else ROOT)
+CACHE_DIR = os.path.join(HOME, "cache")
 PORT = int(os.environ.get("TRADENOTE_PORT", "8765"))
-DATA_DIR = os.path.join(ROOT, "datos")
+DATA_DIR = os.path.join(HOME, "datos")
 IMG_DIR = os.path.join(DATA_DIR, "capturas")
 TRADES_FILE = os.path.join(DATA_DIR, "operaciones.json")
 TOKEN = ""
@@ -550,6 +554,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "mt5": ok, "mt5_msg": msg, "mt5_pkg": MT5_PKG})
             if p == "/api/calendar":
                 return self._json(get_calendar(q.get("week", ["this"])[0]))
+            if p == "/api/quit":
+                if not self._is_local():
+                    return self._json({"error": "solo desde el PC"}, 403)
+                threading.Timer(0.5, lambda: SRV and SRV.shutdown()).start()
+                return self._json({"ok": True})
             if p == "/api/bridge":
                 return self._json(dict(BRIDGE, repo=(load_bridge_cfg() or {}).get("repo", "")))
             if p == "/api/lan":
@@ -652,10 +661,33 @@ Handler.do_PUT = lambda self: _store_write(self, "PUT")
 Handler.do_DELETE = lambda self: _store_write(self, "DELETE")
 
 
+SRV = None
+
+
+def _already_running():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/health" % PORT, timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 def main():
     init_storage()
+    if sys.stdout is None or sys.stderr is None:  # TradeNote.exe sin ventana: los mensajes van a un registro
+        log = open(os.path.join(HOME, "tradenote.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+    url = "http://localhost:%d" % PORT
+    if FROZEN or "--abrir" in sys.argv:
+        import webbrowser
+        if _already_running():  # ya estaba abierto: solo mostrar la app
+            webbrowser.open(url)
+            return
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     threading.Thread(target=bridge_loop, daemon=True).start()
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    global SRV
+    srv = SRV = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("")
     print("  TradeNote listo  ->  http://localhost:%d" % PORT)
     for ip in lan_addresses()[:2]:
