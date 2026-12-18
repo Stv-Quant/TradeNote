@@ -19,8 +19,11 @@ for week in ("this", "next"):
             meta = {k: c[k] for k in ("fetched", "actuals_auto", "source")}
     except Exception as e:
         print("calendario", week, "fallo:", e)
-with open(os.path.join(out, "calendar.json"), "w", encoding="utf-8") as f:
-    json.dump(dict(meta, events=events), f, ensure_ascii=False)
+if events:
+    with open(os.path.join(out, "calendar.json"), "w", encoding="utf-8") as f:
+        json.dump(dict(meta, events=events), f, ensure_ascii=False)
+else:
+    print("calendario vacio: se conserva la copia anterior")
 
 try:
     q = server.get_quotes()

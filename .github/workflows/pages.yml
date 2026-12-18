@@ -1,41 +1,38 @@
-name: Publicar app (GitHub Pages)
+name: Datos del calendario (GitHub Pages)
 
+# GitHub Pages publica la rama main tal cual. Esta tarea actualiza data/calendar.json y
+# data/quotes.json cada 30 min y los guarda en main; Pages los publica solo.
 on:
   push:
     branches: [main]
+    paths-ignore: ["data/**"]
   schedule:
-    - cron: "*/30 * * * *"   # calendario y cotizaciones cada 30 min
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: pages
+  group: datos
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  datos:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Armar el sitio
+      - name: Descargar calendario y cotizaciones
+        run: python scripts/build_data.py .
+      - name: Guardar en main
         run: |
-          mkdir -p _site
-          cp -r index.html sw.js manifest.webmanifest css js fonts icons _site/
-          python scripts/build_data.py _site
-          touch _site/.nojekyll
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          git config user.name "tradenote-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then echo "sin cambios"; exit 0; fi
+          git commit -m "Datos: calendario y cotizaciones"
+          git pull --rebase --autostash origin main
+          git push origin HEAD:main
