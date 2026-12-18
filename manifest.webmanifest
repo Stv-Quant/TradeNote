@@ -1,0 +1,20 @@
+{
+  "name": "TradeNote · Diario de trading",
+  "short_name": "TradeNote",
+  "description": "Diario de trading con capturas, cuenta MT5, calendario económico y macro Colombia",
+  "start_url": "./#inicio",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#16130f",
+  "theme_color": "#16130f",
+  "lang": "es-CO",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Nueva operación", "url": "./#diario" },
+    { "name": "Calendario", "url": "./#calendario" }
+  ]
+}

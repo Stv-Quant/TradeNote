@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TradeNote</title>
+  <meta name="theme-color" content="#0c0b0a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Diario de trading, calendario económico y mercados globales">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M16 13h2M3 9.5h18M6 6l9-3 1.2 3"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3.6 14H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 9.7 3.6V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1.3z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="topbar">
+    <a class="brand" href="#inicio"><img src="icons/icon-192.png" alt=""><span>TradeNote</span></a>
+    <nav class="tabs" id="tabs">
+      <a href="#inicio" data-tab="inicio">Inicio</a>
+      <a href="#diario" data-tab="diario">Diario</a>
+      <a href="#calendario" data-tab="calendario">Calendario</a>
+      <a href="#mercados" data-tab="mercados">Mercados</a>
+      <a href="#cuenta" data-tab="cuenta">Cuenta</a>
+    </nav>
+    <div class="top-actions">
+      <a class="iconbtn m-only" href="#cuenta" data-tab="cuenta" title="Cuenta MT5"><svg><use href="#i-wallet"/></svg></a>
+      <a class="iconbtn" href="#ajustes" data-tab="ajustes" title="Ajustes"><svg><use href="#i-gear"/></svg></a>
+      <button class="btn primary" id="btnNewTrade"><svg class="ic"><use href="#i-plus"/></svg>Operación</button>
+    </div>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <nav class="bottomnav" id="bottomnav">
+    <a href="#inicio" data-tab="inicio"><svg><use href="#i-home"/></svg><span>Inicio</span></a>
+    <a href="#diario" data-tab="diario"><svg><use href="#i-book"/></svg><span>Diario</span></a>
+    <button class="navplus" id="navPlus" aria-label="Nueva operación"><svg><use href="#i-plus"/></svg></button>
+    <a href="#calendario" data-tab="calendario"><svg><use href="#i-cal"/></svg><span>Agenda</span></a>
+    <a href="#mercados" data-tab="mercados"><svg><use href="#i-globe"/></svg><span>Mercados</span></a>
+  </nav>
+
+  <div id="modalRoot"></div>
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
