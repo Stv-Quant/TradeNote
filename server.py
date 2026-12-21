@@ -34,7 +34,8 @@ ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 HOME = os.environ.get("TRADENOTE_HOME") or (
     os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "TradeNote") if FROZEN else ROOT)
 CACHE_DIR = os.path.join(HOME, "cache")
-PORT = int(os.environ.get("TRADENOTE_PORT", "8765"))
+PORT = 8765  # puerto preferido; si esta ocupado por otro programa se elige otro libre (ver pick_port)
+PORT_FIXED = os.environ.get("TRADENOTE_PORT")
 DATA_DIR = os.path.join(HOME, "datos")
 IMG_DIR = os.path.join(DATA_DIR, "capturas")
 TRADES_FILE = os.path.join(DATA_DIR, "operaciones.json")
@@ -521,7 +522,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if p == "/api/health":
                 ok, msg = mt5_ready() if MT5_PKG else (False, "Falta: pip install MetaTrader5")
-                return self._json({"ok": True, "mt5": ok, "mt5_msg": msg, "mt5_pkg": MT5_PKG,
+                return self._json({"ok": True, "app": "tradenote", "port": PORT, "mt5": ok, "mt5_msg": msg, "mt5_pkg": MT5_PKG,
                                    "datos": DATA_DIR if self._is_local() else ""})
             if p == "/api/calendar":
                 return self._json(get_calendar(q.get("week", ["this"])[0]))
@@ -618,32 +619,105 @@ Handler.do_DELETE = lambda self: _store_write(self, "DELETE")
 SRV = None
 
 
-def _already_running():
+class ExclusiveServer(ThreadingHTTPServer):
+    """No comparte el puerto con otro programa. En Windows SO_REUSEADDR dejaria a dos programas
+    usar el mismo puerto, asi que alli se usa SO_EXCLUSIVEADDRUSE."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def _probe(port):
+    """'tradenote' si ahi ya corre TradeNote, 'busy' si lo usa otro programa, 'free' si nadie escucha."""
     try:
-        with urllib.request.urlopen("http://127.0.0.1:%d/api/health" % PORT, timeout=2) as r:
-            return r.status == 200
+        with socket.create_connection(("127.0.0.1", port), timeout=0.6):
+            pass
+    except OSError:
+        return "free"
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/health" % port, timeout=1.5) as r:
+            if json.loads(r.read(4096) or b"{}").get("app") == "tradenote":
+                return "tradenote"
     except Exception:
-        return False
+        pass
+    return "busy"
+
+
+def pick_port():
+    """Devuelve (servidor, puerto). Si TradeNote ya estaba abierto devuelve (None, su puerto).
+    Prueba el ultimo puerto usado (asi el celular y tus ajustes no cambian), luego 8765-8799
+    y, si todos estan ocupados, uno libre que asigne Windows."""
+    saved_path = os.path.join(DATA_DIR, "puerto.txt")
+    saved = None
+    try:
+        with open(saved_path) as f:
+            saved = int(f.read().strip())
+    except Exception:
+        pass
+    if PORT_FIXED:
+        cands = [int(PORT_FIXED)]
+    else:
+        cands = [p for p in [saved, 8765] if p] + list(range(8766, 8800))
+        cands = list(dict.fromkeys(cands))
+    busy = []
+    for p in cands:
+        st = _probe(p)
+        if st == "tradenote":
+            return None, p
+        if st == "busy":
+            busy.append(p)
+            continue
+        srv = None
+        # el puerto de la vez pasada puede tardar unos segundos en liberarse al reabrir: se espera un poco
+        for intento in range(4 if p == saved else 1):
+            try:
+                srv = ExclusiveServer(("0.0.0.0", p), Handler)
+                break
+            except OSError:
+                time.sleep(1)
+        if srv is None:
+            busy.append(p)
+            continue
+        if busy:
+            print("  Puertos ocupados por otros programas: %s" % ", ".join(map(str, busy)))
+        with open(saved_path, "w") as f:
+            f.write(str(p))
+        return srv, p
+    if PORT_FIXED:
+        raise SystemExit("El puerto %s esta ocupado por otro programa." % PORT_FIXED)
+    srv = ExclusiveServer(("0.0.0.0", 0), Handler)
+    p = srv.server_address[1]
+    with open(saved_path, "w") as f:
+        f.write(str(p))
+    return srv, p
 
 
 def main():
+    global SRV, PORT
     init_storage()
     if sys.stdout is None or sys.stderr is None:  # TradeNote.exe sin ventana: los mensajes van a un registro
         log = open(os.path.join(HOME, "tradenote.log"), "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stdout or log
         sys.stderr = sys.stderr or log
+    abrir = FROZEN or "--abrir" in sys.argv
+    srv, PORT = pick_port()
     url = "http://localhost:%d" % PORT
-    if FROZEN or "--abrir" in sys.argv:
-        import webbrowser
-        if _already_running():  # ya estaba abierto: solo mostrar la app
+    if srv is None:  # ya estaba abierto: solo mostrar la app
+        print("  TradeNote ya estaba abierto en %s" % url)
+        if abrir:
+            import webbrowser
             webbrowser.open(url)
-            return
+        return
+    SRV = srv
+    if abrir:
+        import webbrowser
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     threading.Thread(target=bridge_loop, daemon=True).start()
-    global SRV
-    srv = SRV = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("")
-    print("  TradeNote listo  ->  http://localhost:%d" % PORT)
+    print("  TradeNote listo  ->  %s" % url)
     for ip in lan_addresses()[:2]:
         print("  Celular (misma wifi): http://%s:%d/?k=%s" % (ip, PORT, TOKEN))
     print("  MT5: %s" % ("paquete instalado" if MT5_PKG else "no instalado (opcional: pip install MetaTrader5)"))
@@ -653,6 +727,8 @@ def main():
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        srv.server_close()
 
 
 if __name__ == "__main__":

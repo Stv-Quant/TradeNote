@@ -140,7 +140,8 @@ async function renderSettings(v) {
   const nImg = trades.reduce((a, t) => a + (t.images || []).length, 0);
   const where = await db.where();
   let datos = '';
-  if (where === 'server') { try { datos = (await (await fetch('/api/health', { cache: 'no-store' })).json()).datos || ''; } catch {} }
+  let port = '';
+  if (where === 'server') { try { const h = await (await fetch('/api/health', { cache: 'no-store' })).json(); datos = h.datos || ''; port = h.port || ''; } catch {} }
   v.innerHTML = `<div class="page-head"><div><h1 class="page-title">Ajustes</h1></div></div>
     <div class="grid g2">
       <div class="card big">
@@ -154,7 +155,7 @@ async function renderSettings(v) {
       </div>
       <div class="card big">
         <div class="section-title">Tus datos</div>
-        <p class="muted" style="margin-top:0;line-height:1.6">${trades.length} operaciones y ${nImg} capturas. ${where === 'server' ? `Se guardan en este PC${datos ? `, en <code>${esc(datos)}</code>` : ''}, y las ves igual desde el celular en la misma wifi.` : 'Se guardan solo en este navegador. Abre TradeNote desde el acceso directo del escritorio para guardarlas en el PC.'}</p>
+        <p class="muted" style="margin-top:0;line-height:1.6">${trades.length} operaciones y ${nImg} capturas. ${where === 'server' ? `Se guardan en este PC${datos ? `, en <code>${esc(datos)}</code>` : ''}, y las ves igual desde el celular en la misma wifi.${port ? ` TradeNote usa el puerto <b>${esc(port)}</b> (lo elige solo entre los que estén libres).` : ''}` : 'Se guardan solo en este navegador. Abre TradeNote desde el acceso directo del escritorio para guardarlas en el PC.'}</p>
         <div class="row">
           <button class="btn" id="bExp">Descargar respaldo</button>
           <button class="btn" id="bCsv">Exportar a Excel (CSV)</button>

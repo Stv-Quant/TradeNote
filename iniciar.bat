@@ -33,6 +33,6 @@ rem ---- 3. Acceso directo en el escritorio (solo la primera vez)
 if not exist "%USERPROFILE%\Desktop\TradeNote.lnk" powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\TradeNote.lnk');$s.TargetPath='%~dp0iniciar.bat';$s.WorkingDirectory='%~dp0';$s.IconLocation='%~dp0icons\tradenote.ico';$s.WindowStyle=7;$s.Save()" >nul 2>nul
 
 rem ---- 4. Abrir
-start "" http://localhost:8765
-"%PY%" %PYARGS% server.py
+rem Busca un puerto libre (8765 o el siguiente desocupado) y abre el navegador solo
+"%PY%" %PYARGS% server.py --abrir
 pause
