@@ -1,6 +1,6 @@
-// Cuenta: seguimiento de MT5. En vivo desde el PC, o desde tu repo privado (sincronización en la nube / PC) en el celular.
-import { api, settings, esc, num, money, cls, toast, fmtDate, hasServer, store, lineChart, ghConfig, ghLive } from './util.js';
-import { importMt5Trades, originBadge, isBot, loadTrades, netPnl } from './journal.js';
+// Cuenta: seguimiento de MT5 en vivo desde el PC (solo lectura). Opcional.
+import { api, settings, esc, num, money, cls, toast, fmtDate, hasServer, store, lineChart } from './util.js';
+import { importMt5Trades, originBadge, isBot } from './journal.js';
 import qrcode from './vendor/qrcode.mjs';
 
 let timer = null;
@@ -12,25 +12,13 @@ function keepEquity(eq) {
   const last = hist.at(-1);
   if (!last || Date.now() - last[0] > 5 * 60 * 1000) { hist.push([Date.now(), eq]); store('equityHist', hist.slice(-500)); }
 }
-// cuenta actual: del PC si está; si no, la última publicada en tu repo
 export async function mt5Snapshot() {
-  if (await hasServer()) {
-    try {
-      const a = await api('/api/mt5/account', 8000);
-      if (a.ok) { store('mt5Last', { t: Date.now(), account: a.account }); keepEquity(a.account.equity); return { ...a, live: true }; }
-    } catch {}
-  }
-  const l = await cloudLive();
-  return l?.account ? { ok: true, account: l.account, live: false, updated: l.updated, source: l.source } : { ok: false, error: 'sin cuenta' };
-}
-let liveCache = { t: 0, v: null };
-async function cloudLive(force) {
-  if (!ghConfig()) return null;
-  if (!force && Date.now() - liveCache.t < 45000) return liveCache.v;
-  const v = await ghLive();
-  liveCache = { t: Date.now(), v };
-  if (v?.account) { const hist = store('equityHist') || []; if (!hist.length || new Date(v.updated) - hist.at(-1)[0] > 60000) { hist.push([new Date(v.updated).getTime(), v.account.equity]); store('equityHist', hist.slice(-500)); } }
-  return v;
+  if (!(await hasServer())) return { ok: false, error: 'sin servidor' };
+  try {
+    const a = await api('/api/mt5/account', 8000);
+    if (a.ok) { store('mt5Last', { t: Date.now(), account: a.account }); keepEquity(a.account.equity); return { ...a, live: true }; }
+    return a;
+  } catch (e) { return { ok: false, error: e.message }; }
 }
 export function ago(iso) {
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
@@ -43,7 +31,7 @@ export function ago(iso) {
 export async function renderMt5(view) {
   stopMt5();
   view.innerHTML = `
-    <div class="page-head"><div><h1 class="page-title">Cuenta</h1><p class="page-sub">Tu cuenta de MetaTrader 5 en vivo</p></div><span class="spacer"></span>
+    <div class="page-head"><div><h1 class="page-title">Cuenta</h1><p class="page-sub">Opcional: tu cuenta de MetaTrader 5 en vivo. El diario funciona sin esto.</p></div><span class="spacer"></span>
       <span class="dim" id="mtStamp" style="font-size:13px"></span></div>
     <div id="mtBody"><div class="card"><div class="muted">Conectando con MetaTrader 5…</div></div></div>
     <div id="phoneCard" style="margin-top:14px"></div>`;
@@ -54,10 +42,8 @@ export async function renderMt5(view) {
   let health = null;
   if (srv) { try { health = await api('/api/health', 8000); } catch {} }
   if (!health?.mt5) {
-    if (ghConfig()) return renderCloud(view, body, srv && health && !health.mt5);
-    if (!srv) { body.innerHTML = setupCloud(); return; }
-    if (!health) { body.innerHTML = setup(isPC() ? 'El programa de TradeNote no está corriendo. Abre <b>iniciar.bat</b>.' : 'No se encuentra el PC. Revisa que esté encendido con TradeNote abierto y en la misma wifi.'); return; }
-    body.innerHTML = setup(health.mt5_pkg ? 'Abre MetaTrader 5 en el PC e inicia sesión en tu cuenta. TradeNote se conecta solo.' : 'Falta el conector de MT5. Cierra la ventana negra y abre de nuevo <b>iniciar.bat</b>: lo instala solo.');
+    if (!srv || !health) { body.innerHTML = setup(isPC() ? 'TradeNote no está abierto en el PC. Ábrelo desde el acceso directo <b>TradeNote</b> del escritorio.' : 'No se encuentra el PC. Revisa que esté encendido con TradeNote abierto y en la misma wifi.'); return; }
+    body.innerHTML = setup(health.mt5_pkg ? 'Abre MetaTrader 5 en el PC e inicia sesión en tu cuenta. TradeNote se conecta solo.' : 'Falta el conector de MT5. Reinstala TradeNote con el instalador más reciente.');
     timer = setInterval(async () => { const h = await api('/api/health', 6000).catch(() => null); if (h?.mt5) renderMt5(view); }, 8000);
     return;
   }
@@ -103,49 +89,6 @@ function drawSpark(body) {
   if (eh.length > 2) lineChart(body.querySelector('#eqSpark'), eh, { zero: false, color: '#f6b73c' });
 }
 
-// celular o PC sin MT5: lee la última foto de la cuenta guardada en tu repo privado
-async function renderCloud(view, body, pcWithoutMt5) {
-  const tick = async force => {
-    if (!document.body.contains(body)) return stopMt5();
-    const l = await cloudLive(force);
-    if (!l || l.error || !l.account) {
-      body.innerHTML = `<div class="card big"><div class="notice ${l?.error ? 'warn' : ''}">${l?.error ? 'No se pudo leer tu repositorio: ' + esc(l.error) : 'Tu repositorio aún no tiene datos de la cuenta.'}</div>
-        <p class="muted" style="line-height:1.6;margin:16px 0 0">Los datos llegan de una de estas dos formas:<br>
-        ☁️ <b>Nube (sin PC)</b>: GitHub abre MT5 con tu contraseña de <i>solo lectura</i> cada ~30 min. Se activa con los secretos del repositorio (ver Ajustes → Sincronización).<br>
-        🖥️ <b>PC</b>: abre <b>iniciar.bat</b> con MT5 abierto y conecta el repositorio en Ajustes; publica cada pocos segundos.</p></div>`;
-      return;
-    }
-    const src = l.source === 'nube' ? '☁️ nube' : '🖥️ PC';
-    const old = Date.now() - new Date(l.updated) > 90 * 60000;
-    body.innerHTML = accountHTML(l.account, l.positions || [], `<span class="chip ${old ? '' : 'live'}">${old ? '○' : '●'} ${src}</span>`) +
-      `<div class="card" style="margin-top:14px" id="mtHist"></div>`;
-    drawSpark(body);
-    view.querySelector('#mtStamp').textContent = `Actualizado ${ago(l.updated)} · ${src}`;
-    const box = body.querySelector('#mtHist');
-    const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-    const tr = (await loadTrades()).filter(t => t.source === 'mt5' && (t.date || '') >= since);
-    const tot = tr.reduce((a, t) => a + (netPnl(t) || 0), 0);
-    box.innerHTML = `<div class="row" style="margin-bottom:12px"><div class="section-title" style="margin:0">Cerradas (30 días)</div><span class="spacer"></span><b class="num ${cls(tot)}">${money(tot)}</b></div>
-      ${tr.length ? `<table class="tbl"><tbody>${tr.slice(0, 50).map(t => `<tr><td class="t">${fmtDate(new Date(t.date), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td><b>${esc(t.symbol)}</b> <span class="side ${t.side}">${t.side === 'buy' ? 'C' : 'V'}</span> ${isBot(t) ? '🤖' : '✋'}</td><td class="n dim d-only">${esc(t.size)}</td><td class="n ${cls(netPnl(t))}">${money(netPnl(t))}</td></tr>`).join('')}</tbody></table>
-      <p class="dim" style="font-size:12.5px;margin:12px 0 0">Ya están en tu diario: ábrelas allí para agregar captura y notas.</p>` : '<div class="muted">Sin operaciones cerradas de MT5 en 30 días.</div>'}
-      ${pcWithoutMt5 ? '<p class="dim" style="font-size:12.5px;margin:12px 0 0">Para verla en vivo aquí, abre MetaTrader 5 en este PC.</p>' : ''}`;
-  };
-  await tick(true);
-  timer = setInterval(() => { if (document.visibilityState === 'visible') tick(true); }, 60000);
-}
-
-function setupCloud() {
-  return `<div class="card big">
-    <div class="section-title">Conecta tu cuenta</div>
-    <p class="muted" style="margin-top:0;line-height:1.6">La app MT5 del celular no deja que otras apps lean la cuenta. TradeNote la lee de MetaTrader 5 y la guarda en <b>tu repositorio privado de GitHub</b> (gratis), y desde ahí la ves en cualquier celular.</p>
-    <ol class="steps" style="margin-top:12px">
-      <li><span>Ve a <a href="#ajustes">Ajustes → Sincronización</a> y conecta tu repositorio privado (2 minutos).</span></li>
-      <li><span>Elige de dónde salen los datos: <b>☁️ nube</b> (sin PC, cada ~30 min) o <b>🖥️ PC</b> con iniciar.bat (al instante).</span></li>
-    </ol>
-    <p class="dim" style="font-size:13px;margin:18px 0 0">Solo lectura: TradeNote nunca abre ni cierra operaciones.</p>
-  </div>`;
-}
-
 let histT = 0, histHtml = '';
 async function loadHist(body) {
   const box = body.querySelector('#mtHist');
@@ -178,7 +121,7 @@ function setup(reason) {
   return `<div class="card big">
     <div class="notice warn">${reason}</div>
     <ol class="steps" style="margin-top:20px">
-      <li><span>Abre <b>iniciar.bat</b> en el PC. La primera vez instala lo necesario solo (tarda 1–2 minutos).</span></li>
+      <li><span>Abre <b>TradeNote</b> en el PC (acceso directo del escritorio).</span></li>
       <li><span>Abre <b>MetaTrader 5</b> e inicia sesión en tu cuenta.</span></li>
       <li><span>Listo: aquí verás balance, equidad y posiciones en vivo.</span></li>
     </ol>

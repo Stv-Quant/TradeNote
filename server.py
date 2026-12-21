@@ -39,7 +39,6 @@ DATA_DIR = os.path.join(HOME, "datos")
 IMG_DIR = os.path.join(DATA_DIR, "capturas")
 TRADES_FILE = os.path.join(DATA_DIR, "operaciones.json")
 TOKEN = ""
-BRIDGE_CFG = os.path.join(DATA_DIR, "github.json")
 
 
 def init_storage():
@@ -410,20 +409,10 @@ def lan_addresses():
 
 
 # ---------------------------------------------------------------- puente MT5 -> diario
-# Cada 20 s (con MT5 abierto): pasa las operaciones cerradas al diario local y, si conectaste
-# tu repo privado de GitHub en Ajustes, publica la cuenta para verla desde el celular.
+# Cada 20 s (solo si MT5 esta abierto): pasa las operaciones cerradas al diario local. Todo queda en el PC.
 import mt5sync  # noqa: E402
 
-BRIDGE = {"configured": False, "last_live": None, "last_trades": None, "error": "", "new": 0}
-
-
-def load_bridge_cfg():
-    try:
-        with open(BRIDGE_CFG, encoding="utf-8") as f:
-            c = json.load(f)
-        return c if c.get("repo") and c.get("token") else None
-    except Exception:
-        return None
+BRIDGE = {"last_trades": None, "error": "", "new": 0}
 
 
 def _ensure_local_trades(history):
@@ -444,36 +433,17 @@ def _ensure_local_trades(history):
 
 
 def bridge_loop():
-    gh, known, last_live_t, last_sig, last_hist_t, first = None, None, 0, None, 0, True
+    last_hist_t, first = 0, True
     while True:
         try:
-            cfg = load_bridge_cfg()
-            BRIDGE["configured"] = bool(cfg)
-            if cfg and (gh is None or gh.repo != cfg["repo"] or gh.token != cfg["token"]):
-                gh, known = mt5sync.GitHub(cfg["repo"], cfg["token"]), None
-            if not cfg:
-                gh = None
             ok, _ = mt5_ready() if MT5_PKG else (False, "")
-            if ok:
+            if ok and time.time() - last_hist_t > 60:
                 with _mt5_lock:
-                    acc = mt5_account()
-                    pos = mt5_positions()
-                    hist = mt5_history(90 if first else 7) if time.time() - last_hist_t > 60 else None
-                if hist and hist.get("ok"):
+                    hist = mt5_history(90 if first else 7)
+                if hist.get("ok"):
                     last_hist_t, first = time.time(), False
                     BRIDGE["new"] += _ensure_local_trades(hist["trades"])
-                    if gh:
-                        n, known = mt5sync.push_trades(gh, hist["trades"], known)
-                        BRIDGE["new"] += n
                     BRIDGE["last_trades"] = datetime.now(timezone.utc).isoformat()
-                if gh and acc.get("ok"):
-                    a = acc["account"]
-                    sig = (round(a.get("equity") or 0, 2), len(pos.get("positions", [])))
-                    if sig != last_sig or time.time() - last_live_t > 300:
-                        if time.time() - last_live_t > 60:
-                            mt5sync.publish_live(gh, a, pos.get("positions", []), "pc")
-                            last_live_t, last_sig = time.time(), sig
-                            BRIDGE["last_live"] = datetime.now(timezone.utc).isoformat()
             BRIDGE["error"] = ""
         except Exception as e:
             BRIDGE["error"] = str(e)
@@ -551,7 +521,8 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if p == "/api/health":
                 ok, msg = mt5_ready() if MT5_PKG else (False, "Falta: pip install MetaTrader5")
-                return self._json({"ok": True, "mt5": ok, "mt5_msg": msg, "mt5_pkg": MT5_PKG})
+                return self._json({"ok": True, "mt5": ok, "mt5_msg": msg, "mt5_pkg": MT5_PKG,
+                                   "datos": DATA_DIR if self._is_local() else ""})
             if p == "/api/calendar":
                 return self._json(get_calendar(q.get("week", ["this"])[0]))
             if p == "/api/quit":
@@ -559,8 +530,6 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": "solo desde el PC"}, 403)
                 threading.Timer(0.5, lambda: SRV and SRV.shutdown()).start()
                 return self._json({"ok": True})
-            if p == "/api/bridge":
-                return self._json(dict(BRIDGE, repo=(load_bridge_cfg() or {}).get("repo", "")))
             if p == "/api/lan":
                 if not self._is_local():
                     return self._json({"error": "solo desde el PC"}, 403)
@@ -609,21 +578,6 @@ def _store_write(handler, method):
     if not handler._authorized():
         return handler._deny()
     p = urllib.parse.urlparse(handler.path).path
-    if p == "/api/bridge/config":
-        if not handler._is_local():
-            return handler._json({"error": "solo desde el PC"}, 403)
-        try:
-            if method == "DELETE":
-                if os.path.exists(BRIDGE_CFG):
-                    os.remove(BRIDGE_CFG)
-                return handler._json({"ok": True})
-            c = json.loads(handler._body().decode("utf-8"))
-            mt5sync.GitHub(c["repo"], c["token"]).check()
-            with open(BRIDGE_CFG, "w", encoding="utf-8") as f:
-                json.dump({"repo": c["repo"], "token": c["token"]}, f)
-            return handler._json({"ok": True})
-        except Exception as e:
-            return handler._json({"ok": False, "error": str(e)}, 400)
     try:
         kind, iid = p[len("/api/store/"):].split("/", 1)
     except ValueError:

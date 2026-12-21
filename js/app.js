@@ -1,9 +1,10 @@
-import { settings, saveSettings, esc, num, money, cls, toast, fmtDate, fmtTime, dayKey, TZ_CO, db, lineChart, ghConfig, setGhConfig, GH, uploadToGithub, hasServer } from './util.js';
+import { settings, saveSettings, esc, num, money, cls, toast, fmtDate, fmtTime, dayKey, TZ_CO, db, lineChart, hasServer } from './util.js';
 import qrcode from './vendor/qrcode.mjs';
-import { renderJournal, openTrade, loadTrades, stats, netPnl, exportBackup, importBackup, exportCSV, isBot, avClass } from './journal.js';
+import { renderJournal, openTrade, loadTrades, stats, netPnl, exportBackup, importBackup, exportCSV, isBot, avClass, curvePoints } from './journal.js';
+import { equityChart } from './charts.js';
 import { renderCalendar, loadCalendar, summaryText } from './calendar.js';
 import { renderMacro, macroBrief, loadQuotes, QNAMES, nextMeetings, shortDate, sessionStatus } from './macro.js';
-import { renderMt5, stopMt5, mt5Snapshot, ago } from './mt5.js';
+import { renderMt5, stopMt5, mt5Snapshot } from './mt5.js';
 
 const view = document.getElementById('view');
 const routes = { inicio: renderHome, diario: renderJournal, calendario: renderCalendar, mercados: renderMacro, cuenta: renderMt5, ajustes: renderSettings };
@@ -57,20 +58,20 @@ async function renderHome(v) {
   const drawHero = (acc, snap = {}) => {
     const box = v.querySelector('#hHero'); if (!box) return;
     if (acc) {
-      box.innerHTML = `<div class="hero"><div class="row"><span class="lbl">Equidad MT5 · ${esc(acc.login)}</span><span class="spacer"></span>${snap.live ? '<span class="chip live">● en vivo</span>' : `<a class="chip" href="#cuenta">${snap.source === 'nube' ? '☁️' : '🖥️'} ${ago(snap.updated)}</a>`}</div>
+      box.innerHTML = `<div class="hero"><div class="row"><span class="lbl">Equidad MT5 · ${esc(acc.login)}</span><span class="spacer"></span><span class="chip live">● en vivo</span></div>
         <div class="big">${money(acc.equity, acc.currency).replace('+', '')}</div>
         <div class="sub"><span class="${cls(acc.profit)}">${money(acc.profit, acc.currency)} flotante</span> · balance ${money(acc.balance, acc.currency).replace('+', '')}</div>
         <div class="hero-stats"><div>P&L del mes<b class="${cls(sm.total)}">${money(sm.total)}</b></div><div>Win rate<b>${sm.winRate === null ? '—' : num(sm.winRate, 0) + '%'}</b></div><div>Operaciones<b>${sm.n}</b></div></div>
-        <canvas id="heroSpark"></canvas></div>`;
+        <div id="heroSpark" class="herochart"></div></div>`;
     } else {
       box.innerHTML = `<div class="hero"><span class="lbl">Resultado del mes</span>
         <div class="big ${cls(sm.total)}">${money(sm.total)}</div>
         <div class="sub">${sm.n} operaciones cerradas${sm.n ? ` · profit factor ${sm.pf === Infinity ? '∞' : num(sm.pf ?? 0)}` : ''}</div>
         <div class="hero-stats"><div>Win rate<b>${sm.winRate === null ? '—' : num(sm.winRate, 0) + '%'}</b></div><div>R promedio<b>${sm.avgR === null ? '—' : num(sm.avgR) + 'R'}</b></div><div>Mejor día<b>${bestDay(trades, month)}</b></div></div>
-        <canvas id="heroSpark"></canvas></div>`;
+        <div id="heroSpark" class="herochart"></div></div>`;
     }
-    const c = box.querySelector('#heroSpark');
-    if (sm.curve.length > 2) lineChart(c, sm.curve, { color: sm.total >= 0 ? '#34d399' : '#f87171', zero: false });
+    const pts = curvePoints(trades.filter(t => (t.date || '').startsWith(month)));
+    if (pts.length > 1) equityChart(box.querySelector('#heroSpark'), pts, { height: 170 });
   };
   drawHero(null);
   mt5Snapshot().then(r => { if (r.ok) drawHero(r.account, r); });
@@ -80,7 +81,11 @@ async function renderHome(v) {
     (last.length ? `<div class="trades">${last.map(t => { const p = netPnl(t); return `<div class="trade ${p > 0 ? 'win' : p < 0 ? 'loss' : ''}${isBot(t) ? ' is-bot' : ''}" data-id="${t.id}"><div class="${avClass(t)}">${isBot(t) ? '🤖' : esc((t.symbol || '?').slice(0, 3))}</div>
       <div><div class="t1"><span class="sym">${esc(t.symbol)}</span><span class="side ${t.side}">${t.side === 'sell' ? 'VENTA' : 'COMPRA'}</span>${isBot(t) ? '<span class="chip bot">🤖</span>' : t.source === 'mt5' ? '<span class="chip manual">✋</span>' : ''}</div><div class="t2">${t.date ? fmtDate(new Date(t.date), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</div></div>
       <div class="pnl ${cls(p)}">${p === null ? (t.status === 'open' ? 'abierta' : '–') : money(p)}</div></div>`; }).join('')}</div>`
-      : `<div class="empty">Tu diario está vacío.<br><button class="btn primary" id="hFirst" style="margin-top:12px">Registrar mi primera operación</button></div>`);
+      : `<div class="onboard"><div class="section-title">Empieza en 3 pasos</div>
+          <ol class="steps"><li><span>Pulsa <b>+</b> y registra una operación: activo, compra o venta y cuánto ganaste o perdiste.</span></li>
+          <li><span>Agrega la <b>captura</b> del gráfico y una nota de por qué entraste.</span></li>
+          <li><span>Con unas cuantas operaciones, mira <b>Diario → Estudio</b>: te dice en qué días, horas y activos ganas o pierdes.</span></li></ol>
+          <button class="btn primary block" id="hFirst" style="margin-top:14px">+ Registrar mi primera operación</button></div>`);
   v.querySelectorAll('#hLast .trade[data-id]').forEach(r => r.onclick = () => openTrade(r.dataset.id, refreshCurrent));
   v.querySelector('#hFirst')?.addEventListener('click', newTrade);
 
@@ -134,8 +139,9 @@ async function renderSettings(v) {
   const trades = await db.all('trades');
   const nImg = trades.reduce((a, t) => a + (t.images || []).length, 0);
   const where = await db.where();
+  let datos = '';
+  if (where === 'server') { try { datos = (await (await fetch('/api/health', { cache: 'no-store' })).json()).datos || ''; } catch {} }
   v.innerHTML = `<div class="page-head"><div><h1 class="page-title">Ajustes</h1></div></div>
-    <div class="card big" id="syncCard" style="margin-bottom:14px"></div>
     <div class="grid g2">
       <div class="card big">
         <div class="section-title">Diario</div>
@@ -148,7 +154,7 @@ async function renderSettings(v) {
       </div>
       <div class="card big">
         <div class="section-title">Tus datos</div>
-        <p class="muted" style="margin-top:0;line-height:1.6">${trades.length} operaciones y ${nImg} capturas. ${where === 'github' ? 'Se guardan en tu repositorio privado de GitHub y las ves igual en el PC y el celular.' : where === 'server' ? 'Se guardan en tu PC, en <code>D:\\TradeNote\\datos</code>, y las ves igual desde el celular en la misma wifi.' : 'Se guardan solo en este navegador. Conecta la sincronización para verlas en todos tus equipos.'}</p>
+        <p class="muted" style="margin-top:0;line-height:1.6">${trades.length} operaciones y ${nImg} capturas. ${where === 'server' ? `Se guardan en este PC${datos ? `, en <code>${esc(datos)}</code>` : ''}, y las ves igual desde el celular en la misma wifi.` : 'Se guardan solo en este navegador. Abre TradeNote desde el acceso directo del escritorio para guardarlas en el PC.'}</p>
         <div class="row">
           <button class="btn" id="bExp">Descargar respaldo</button>
           <button class="btn" id="bCsv">Exportar a Excel (CSV)</button>
@@ -171,115 +177,11 @@ async function renderSettings(v) {
   v.querySelector('#fImp').onchange = async e => {
     try { const n = await importBackup(e.target.files[0]); toast(`${n} operaciones restauradas`); renderSettings(v); } catch (err) { toast('Error: ' + err.message); }
   };
-  renderSync(v.querySelector('#syncCard'), () => renderSettings(v));
   v.querySelector('#bQuit')?.addEventListener('click', async () => { await fetch('/api/quit').catch(() => {}); document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#8f877c;font-family:Inter,sans-serif">TradeNote se cerró. Ábrelo de nuevo desde el escritorio.</div>'; });
   v.querySelector('#bInstall').onclick = async () => { if (deferredPrompt) { deferredPrompt.prompt(); deferredPrompt = null; } };
 }
 
-// ---------------------------------------------------------------- sincronización (repo privado de GitHub)
-const PAGES_URL = 'https://stv-quant.github.io/TradeNote/';
-const APP_REPO = 'Stv-Quant/TradeNote';
 const isPC = () => ['localhost', '127.0.0.1'].includes(location.hostname);
-
-async function renderSync(box, rerender) {
-  const cfg = ghConfig();
-  if (!cfg) {
-    const tokURL = 'https://github.com/settings/personal-access-tokens/new?name=TradeNote&description=Diario%20TradeNote&expires_in=366&contents=write';
-    box.innerHTML = `<div class="row"><div class="section-title" style="margin:0">Sincronización · PC, celular y nube</div><span class="spacer"></span><span class="chip">gratis</span></div>
-      <p class="muted" style="line-height:1.6">Tu diario y tu cuenta MT5 se guardan en un repositorio <b>privado</b> de tu GitHub. Así los ves en cualquier celular, aunque el PC esté apagado.</p>
-      <ol class="steps">
-        <li><span><a href="https://github.com/new?name=TradeNote-datos&visibility=private&description=Datos%20privados%20de%20TradeNote" target="_blank" rel="noopener">Crea el repositorio privado</a> (deja <b>Private</b> marcado y pulsa <i>Create repository</i>).</span></li>
-        <li><span><a href="${tokURL}" target="_blank" rel="noopener">Crea un token</a>: en <i>Repository access</i> elige <b>Only select repositories → TradeNote-datos</b>; en <i>Permissions → Contents</i> elige <b>Read and write</b>. Copia el token.</span></li>
-        <li><span>Pégalo aquí:</span></li>
-      </ol>
-      <div class="form" style="grid-template-columns:1fr 1.4fr;margin-top:6px">
-        <label class="f">Repositorio<input id="gRepo" placeholder="usuario/TradeNote-datos" value="Stv-Quant/TradeNote-datos" autocomplete="off"></label>
-        <label class="f">Token<input id="gTok" type="password" placeholder="github_pat_…" autocomplete="off"></label>
-      </div>
-      <div class="row" style="margin-top:14px"><button class="btn primary" id="gSave">Conectar</button><span class="dim" id="gMsg" style="font-size:13px"></span></div>`;
-    box.querySelector('#gSave').onclick = async () => {
-      const c = { repo: box.querySelector('#gRepo').value.trim(), token: box.querySelector('#gTok').value.trim() };
-      const msg = box.querySelector('#gMsg');
-      if (!c.repo.includes('/') || !c.token) { msg.textContent = 'Escribe usuario/repositorio y el token.'; return; }
-      msg.textContent = 'Probando…';
-      try {
-        await new GH(c).check();
-        setGhConfig(c);
-        if (await hasServer() && isPC()) await linkPC(c).catch(() => {});
-        const n = await uploadToGithub((i, tot) => { msg.textContent = `Subiendo tu diario ${i}/${tot}…`; });
-        toast(n ? `Conectado. ${n} operaciones subidas a tu repositorio.` : 'Conectado.', 4000);
-        rerender();
-      } catch (e) { msg.textContent = e.message; }
-    };
-    return;
-  }
-  const srv = await hasServer();
-  let bridge = null;
-  if (srv) { try { bridge = await (await fetch('/api/bridge', { cache: 'no-store' })).json(); } catch {} }
-  const handoff = PAGES_URL + '#cfg=' + btoa(JSON.stringify(cfg));
-  const q = qrcode(0, 'L'); q.addData(handoff); q.make();
-  const secretsURL = `https://github.com/${APP_REPO}/settings/secrets/actions`;
-  box.innerHTML = `<div class="row"><div class="section-title" style="margin:0">Sincronización</div><span class="spacer"></span><span class="chip live">● ${esc(cfg.repo)}</span></div>
-    <div class="grid g2" style="margin-top:14px;gap:18px">
-      <div>
-        <h3 style="margin:0 0 6px">📱 En tu celular</h3>
-        <div class="row" style="gap:18px;align-items:center">
-          <div class="qr" style="width:150px">${q.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}</div>
-          <p class="muted" style="margin:0;line-height:1.6;flex:1 1 180px">Escanéalo con la cámara: abre TradeNote ya conectado. Luego “Agregar a la pantalla de inicio”. <b>No compartas este código</b>: lleva tu token.</p>
-        </div>
-        <div class="row" style="margin-top:10px"><button class="btn sm" id="gCopy">Copiar enlace</button></div>
-      </div>
-      <div>
-        <h3 style="margin:0 0 6px">☁️ Cuenta MT5 sin PC</h3>
-        <p class="muted" style="margin:0 0 8px;line-height:1.6">GitHub abre MT5 en la nube cada ~30 min con tu contraseña de <b>inversor</b> (solo lectura) y guarda saldo, posiciones y operaciones aquí. Agrega estos secretos en <a href="${secretsURL}" target="_blank" rel="noopener">el repositorio de la app</a> (<i>New repository secret</i>):</p>
-        <div class="kv" style="font-size:13px">
-          <span><code>MT5_LOGIN</code></span><span class="v">tu número de cuenta</span>
-          <span><code>MT5_PASSWORD</code></span><span class="v">contraseña de inversor</span>
-          <span><code>MT5_SERVER</code></span><span class="v">servidor del bróker</span>
-          <span><code>DATA_REPO</code></span><span class="v">${esc(cfg.repo)}</span>
-          <span><code>DATA_TOKEN</code></span><span class="v">el mismo token</span>
-        </div>
-      </div>
-      ${srv && isPC() ? `<div>
-        <h3 style="margin:0 0 6px">🖥️ Este PC</h3>
-        <p class="muted" style="margin:0 0 8px;line-height:1.6">${bridge?.repo ? `Publicando tu cuenta y tus operaciones al instante.${bridge.last_live ? ' Última vez ' + ago(bridge.last_live) + '.' : ''}${bridge.error ? ` <span class="down">${esc(bridge.error)}</span>` : ''}` : 'Con MT5 abierto, este PC puede publicar tu cuenta al instante (más rápido que la nube).'}</p>
-        ${bridge?.repo ? '' : '<button class="btn sm" id="gLink">Publicar desde este PC</button>'}
-      </div>` : ''}
-      <div>
-        <h3 style="margin:0 0 6px">Datos</h3>
-        <div class="row"><button class="btn sm" id="gUp">Subir lo que hay en este equipo</button><button class="btn sm danger" id="gOff">Desconectar</button></div>
-        <p class="dim" id="gMsg" style="font-size:12.5px;margin:8px 0 0"></p>
-      </div>
-    </div>`;
-  const msg = box.querySelector('#gMsg');
-  box.querySelector('#gCopy').onclick = () => { navigator.clipboard?.writeText(handoff); toast('Enlace copiado (no lo compartas)'); };
-  box.querySelector('#gLink')?.addEventListener('click', async () => { try { await linkPC(cfg); toast('Este PC ya publica tu cuenta'); rerender(); } catch (e) { toast(e.message, 4000); } });
-  box.querySelector('#gUp').onclick = async () => {
-    try { const n = await uploadToGithub((i, t) => { msg.textContent = `Subiendo ${i}/${t}…`; }); msg.textContent = n ? `${n} operaciones subidas.` : 'Todo estaba ya en tu repositorio.'; }
-    catch (e) { msg.textContent = e.message; }
-  };
-  box.querySelector('#gOff').onclick = async () => {
-    if (!box.querySelector('#gOff').dataset.sure) { box.querySelector('#gOff').dataset.sure = 1; box.querySelector('#gOff').textContent = '¿Seguro? Pulsa otra vez'; return; }
-    setGhConfig(null);
-    if (srv && isPC()) await fetch('/api/bridge/config', { method: 'DELETE' }).catch(() => {});
-    toast('Desconectado de GitHub en este equipo'); rerender();
-  };
-}
-async function linkPC(c) {
-  const r = await fetch('/api/bridge/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.ok) throw new Error(j.error || 'El PC no aceptó la configuración');
-}
-// enlace del QR: #cfg=<repo y token>
-function takeHandoff() {
-  if (!location.hash.startsWith('#cfg=')) return;
-  try {
-    const c = JSON.parse(atob(decodeURIComponent(location.hash.slice(5))));
-    if (c.repo && c.token) { setGhConfig(c); setTimeout(() => toast('Listo: este celular ya está sincronizado', 4000), 300); }
-  } catch { setTimeout(() => toast('El enlace de configuración no es válido'), 300); }
-  history.replaceState(null, '', location.pathname + '#cuenta');
-}
-takeHandoff();
 
 // ---------------------------------------------------------------- PWA
 let deferredPrompt = null;

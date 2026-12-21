@@ -58,7 +58,8 @@ export function equityChart(box, pts, { height } = {}) {
   const xt = [];
   for (let k = 0; k < nx; k++) {
     const i = Math.round(1 + (k / (nx - 1)) * (data.length - 2));
-    if (!xt.some(x => x.i === i)) xt.push({ i, s: fmtDate(data[i].t, { day: 'numeric', month: 'short' }) });
+    const lbl = fmtDate(data[i].t, { day: 'numeric', month: 'short' });
+    if (!xt.some(x => x.i === i || x.s === lbl)) xt.push({ i, s: fmtDate(data[i].t, { day: 'numeric', month: 'short' }) });
   }
   const svg = `
   <svg class="eqsvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Curva de resultados">
@@ -133,4 +134,55 @@ export function barsHTML(rows, { empty = 'Sin datos' } = {}) {
       <span class="bv ${pos ? 'up' : 'down'}">${moneyShort(r.v)}</span>
       <span class="bn">${r.n} · ${r.win === null ? '–' : num(r.win, 0) + '%'}</span></div>`;
   }).join('')}</div>`;
+}
+
+/**
+ * Resultado por día: barras verdes/rojas con eje de montos y fechas.
+ * days: [{ d: 'YYYY-MM-DD', v: resultado del día, n: operaciones }] en orden.
+ */
+export function dailyChart(box, days, { height } = {}) {
+  if (!box) return;
+  if (!days.length) { box.innerHTML = `<div class="chart-empty">Aún no hay días con operaciones cerradas.</div>`; return; }
+  const W = Math.max(280, box.clientWidth || 600);
+  const H = height || (W < 500 ? 230 : 290);
+  const m = { l: W < 500 ? 46 : 58, r: 10, t: 16, b: 30 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ticks = niceTicks(Math.min(0, ...days.map(d => d.v)), Math.max(0, ...days.map(d => d.v)));
+  const y0 = ticks[0], y1 = ticks.at(-1);
+  const Y = v => m.t + (1 - (v - y0) / (y1 - y0)) * ih;
+  const slot = iw / days.length, bw = Math.max(3, Math.min(34, slot * 0.68));
+  const X = i => m.l + slot * i + slot / 2;
+  const date = d => new Date(d + 'T12:00:00');
+  const every = Math.max(1, Math.ceil(days.length / (W < 500 ? 5 : 9)));
+  const r = Math.min(4, bw / 2);
+  const bar = (i, d) => {
+    const top = Y(Math.max(0, d.v)), bot = Y(Math.min(0, d.v)), h = Math.max(1.5, bot - top), x = X(i) - bw / 2;
+    // esquina redondeada solo en el extremo del dato
+    return d.v >= 0
+      ? `<path d="M${x},${top + h}V${top + r}q0,-${r} ${r},-${r}h${bw - 2 * r}q${r},0 ${r},${r}V${top + h}Z" fill="${C.up}"/>`
+      : `<path d="M${x},${top}V${top + h - r}q0,${r} ${r},${r}h${bw - 2 * r}q${r},0 ${r},-${r}V${top}Z" fill="${C.down}"/>`;
+  };
+  box.innerHTML = `
+  <svg class="eqsvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Resultado por día">
+    ${ticks.map(t => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="${t === 0 ? C.zero : C.grid}"/>
+      <text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end" class="ax">${moneyShort(t)}</text>`).join('')}
+    ${days.map((d, i) => bar(i, d)).join('')}
+    ${days.map((d, i) => (i % every === 0 ? `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" class="ax">${esc(fmtDate(date(d.d), { day: 'numeric', month: 'short' }))}</text>` : '')).join('')}
+    <rect class="hl" y="${m.t}" height="${ih}" width="${slot}" fill="rgba(255,255,255,.05)" style="display:none"/>
+    ${days.map((d, i) => `<rect class="hitb" data-i="${i}" x="${m.l + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent"/>`).join('')}
+  </svg><div class="ctip" style="display:none"></div>`;
+  box.classList.add('chartbox');
+  const s = box.querySelector('svg'), tip = box.querySelector('.ctip'), hl = s.querySelector('.hl');
+  const show = el => {
+    const i = +el.dataset.i, d = days[i], rr = s.getBoundingClientRect();
+    hl.style.display = ''; hl.setAttribute('x', m.l + slot * i);
+    tip.style.display = '';
+    tip.innerHTML = `<div class="tt">${esc(fmtDate(date(d.d), { weekday: 'long', day: 'numeric', month: 'short' }))}</div>
+      <div><b class="${d.v >= 0 ? 'up' : 'down'}">${money(d.v)}</b> <span class="dim">· ${d.n} ${d.n === 1 ? 'operación' : 'operaciones'}</span></div>`;
+    tip.style.left = Math.min(Math.max((X(i) / W) * rr.width, 90), rr.width - 90) + 'px';
+    tip.style.top = Math.max(0, (Y(Math.max(0, d.v)) / H) * rr.height - 62) + 'px';
+  };
+  const hide = () => { hl.style.display = 'none'; tip.style.display = 'none'; };
+  s.querySelectorAll('.hitb').forEach(el => { el.addEventListener('mouseenter', () => show(el)); el.addEventListener('touchstart', () => show(el), { passive: true }); });
+  s.addEventListener('mouseleave', hide);
 }

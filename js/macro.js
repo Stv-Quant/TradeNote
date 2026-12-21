@@ -1,5 +1,5 @@
 // Macro global: lo que mueve las bolsas de Nueva York, Europa y Asia.
-import { api, store, esc, num, modal, toast, lineChart, fmtDate, fmtTime, dayKey, TZ_CO, hasServer, staticData } from './util.js';
+import { api, store, esc, num, modal, toast, lineChart, fmtDate, fmtTime, dayKey, TZ_CO, hasServer } from './util.js';
 import { FED_DECISIONS, ECB_DECISIONS, BOJ_DECISIONS } from './events-kb.js';
 
 // Valores iniciales verificados el 18-dic-2026. Todos se pueden editar desde la app.
@@ -58,7 +58,8 @@ export async function loadQuotes(force = false) {
   const c = store('quotesCache');
   if (!force && c && Date.now() - c.t < 90 * 1000) return (quotes = c.v);
   try {
-    const v = (await hasServer()) ? await api('/api/quotes') : await staticData('quotes');
+    if (!(await hasServer())) return (quotes = c?.v || null);
+    const v = await api('/api/quotes');
     store('quotesCache', { t: Date.now(), v });
     return (quotes = v);
   } catch { return (quotes = c?.v || null); }

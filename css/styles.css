@@ -522,3 +522,19 @@ code { background: var(--card2); padding: 2px 7px; border-radius: 6px; font-size
   .page-head .jtabs button { flex: 1; }
   .qrow { grid-template-columns: 1fr; }
 }
+
+/* ---------- MVP local: diario más claro ---------- */
+.kpi4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.monthnav { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; }
+.monthnav b { font-size: 16px; min-width: 150px; text-align: center; }
+.monthnav .btn.sm { font-size: 20px; line-height: 1; padding: 4px 12px; }
+.filters.hide { display: none; }
+.seg.mini { width: auto; flex: none; }
+.seg.mini button { flex: none; padding: 6px 12px; font-size: 13px; }
+.herochart { margin: 14px -6px -8px; }
+.herochart .ax { font-size: 10.5px; }
+.onboard .steps { margin-top: 8px; }
+@media (max-width: 760px) {
+  .kpi4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .monthnav b { min-width: 0; flex: 1; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

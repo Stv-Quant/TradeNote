@@ -32,10 +32,7 @@ const local = {
   del: (store, id) => tx(store, 'readwrite', s => s.delete(id)),
 };
 
-// Dónde vive el diario (en este orden):
-//  1. Tu repositorio PRIVADO de GitHub (gratis): se comparte entre PC y celular sin servidor.
-//  2. El PC con iniciar.bat (carpeta datos/), compartido con el celular en la misma wifi.
-//  3. Este navegador (IndexedDB).
+// Dónde vive el diario: en el PC (carpeta datos/ con TradeNote abierto) y, si no, en este navegador.
 let SERVER = null;
 export async function hasServer() {
   if (SERVER !== null) return SERVER;
@@ -49,153 +46,10 @@ export async function hasServer() {
   return SERVER;
 }
 
-// ---------------------------------------------------------------- GitHub (repo privado de datos)
-const GKEY = 'tradenote.github';
-export const ghConfig = () => { try { return JSON.parse(localStorage.getItem(GKEY)) || null; } catch { return null; } };
-export function setGhConfig(c) { c ? localStorage.setItem(GKEY, JSON.stringify(c)) : localStorage.removeItem(GKEY); BACKEND = null; }
-const b64enc = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
-const b64dec = str => Uint8Array.from(atob(str.replace(/\s/g, '')), c => c.charCodeAt(0));
-const utf8 = { enc: s => new TextEncoder().encode(s), dec: b => new TextDecoder().decode(b) };
-
-export class GH {
-  constructor({ repo, token }) { this.repo = repo.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/+$/, ''); this.token = token.trim(); }
-  async req(path, opts = {}, raw = false) {
-    const r = await fetch(`https://api.github.com/repos/${this.repo}${path}`, {
-      ...opts, cache: 'no-store',
-      headers: { Authorization: 'Bearer ' + this.token, Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opts.headers || {}) },
-    });
-    if (r.status === 404 && (!opts.method || opts.method === 'GET')) return null;
-    if (!r.ok) { const e = new Error(ghError(r.status, await r.text().catch(() => ''))); e.status = r.status; throw e; }
-    return raw ? r.blob() : r.status === 204 ? {} : r.json();
-  }
-  async check() {
-    const r = await fetch(`https://api.github.com/repos/${this.repo}`, { headers: { Authorization: 'Bearer ' + this.token, Accept: 'application/vnd.github+json' } });
-    if (!r.ok) throw new Error(ghError(r.status, ''));
-    const j = await r.json();
-    if (!j.private) throw new Error('El repositorio debe ser PRIVADO: ahí quedan tus operaciones.');
-    if (j.permissions && !j.permissions.push) throw new Error('El token no tiene permiso de escritura (Contents: Read and write).');
-    return j;
-  }
-  list(dir) { return this.req('/contents/' + dir).then(r => (Array.isArray(r) ? r : [])); }
-  async getJSON(path) { const r = await this.req('/contents/' + path); return r ? { sha: r.sha, data: JSON.parse(utf8.dec(b64dec(r.content))) } : null; }
-  async blob(sha) { const r = await this.req('/git/blobs/' + sha); return b64dec(r.content); }
-  async put(path, bytes, sha, msg) {
-    const body = { message: msg || 'TradeNote: ' + path, content: b64enc(bytes) };
-    if (sha) body.sha = sha;
-    return this.req('/contents/' + path, { method: 'PUT', body: JSON.stringify(body) });
-  }
-  del(path, sha) { return this.req('/contents/' + path, { method: 'DELETE', body: JSON.stringify({ message: 'TradeNote: borrar ' + path, sha }) }); }
-}
-function ghError(status, txt) {
-  if (status === 401) return 'El token no es válido o ya venció.';
-  if (status === 403) return /rate limit/i.test(txt) ? 'GitHub pidió esperar un momento (límite de uso).' : 'El token no tiene permiso para ese repositorio.';
-  if (status === 404) return 'No se encontró el repositorio (revisa el nombre y que el token lo incluya).';
-  if (status === 409 || status === 422) return 'Cambio en conflicto, reintenta.';
-  return 'GitHub respondió ' + status;
-}
-
-// caché local de las operaciones del repo: {id: {sha, t}}
-const GCACHE = 'tradenote.ghTrades';
-const gcache = () => { try { return JSON.parse(localStorage.getItem(GCACHE)) || {}; } catch { return {}; } };
-const saveGcache = c => { try { localStorage.setItem(GCACHE, JSON.stringify(c)); } catch {} };
-async function pool(items, n, fn) { const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]).catch(() => null); } })); return out; }
-
-const ghStore = {
-  gh: null, imgSha: {}, listed: 0,
-  async all() {
-    const c = gcache();
-    let files;
-    try { files = (await this.gh.list('trades')).filter(f => f.name.endsWith('.json')); }
-    catch (e) { console.warn('GitHub', e); return Object.values(c).map(x => x.t); }
-    const next = {};
-    const need = [];
-    for (const f of files) {
-      const id = f.name.slice(0, -5);
-      if (c[id]?.sha === f.sha) next[id] = c[id]; else need.push([id, f.sha]);
-    }
-    await pool(need, 8, async ([id, sha]) => { next[id] = { sha, t: JSON.parse(utf8.dec(await this.gh.blob(sha))) }; });
-    saveGcache(next);
-    this.listed = Date.now();
-    return Object.values(next).map(x => x.t);
-  },
-  async put(t) {
-    const c = gcache();
-    const path = `trades/${t.id}.json`;
-    const bytes = utf8.enc(JSON.stringify(t, null, 1));
-    let sha = c[t.id]?.sha;
-    for (let k = 0; k < 3; k++) {
-      try {
-        const r = await this.gh.put(path, bytes, sha);
-        c[t.id] = { sha: r.content.sha, t }; saveGcache(c); return;
-      } catch (e) {
-        if (![409, 422].includes(e.status) || k === 2) throw e;
-        const cur = await this.gh.req('/contents/' + path); sha = cur?.sha;
-      }
-    }
-  },
-  async delTrade(id) {
-    const c = gcache();
-    let sha = c[id]?.sha || (await this.gh.req('/contents/trades/' + id + '.json'))?.sha;
-    if (sha) await this.gh.del(`trades/${id}.json`, sha);
-    delete c[id]; saveGcache(c);
-  },
-  async putImage(id, blob) {
-    await local.put('images', { id, blob });
-    const r = await this.gh.put('images/' + id, new Uint8Array(await blob.arrayBuffer()), this.imgSha[id]);
-    this.imgSha[id] = r.content.sha;
-  },
-  async getImage(id) {
-    const hit = await local.get('images', id);
-    if (hit) return hit;
-    const b = await this.gh.req('/contents/images/' + id, {}, true);
-    if (!b) return undefined;
-    const blob = b.type && b.type !== 'application/octet-stream' ? b : new Blob([b], { type: 'image/webp' });
-    await local.put('images', { id, blob });
-    return { id, blob };
-  },
-  async delImage(id) {
-    await local.del('images', id);
-    const r = await this.gh.req('/contents/images/' + id);
-    if (r?.sha) await this.gh.del('images/' + id, r.sha);
-  },
-};
-
-// sube lo que ya existe (navegador o PC) al repo la primera vez
-export async function uploadToGithub(onStep) {
-  const cfg = ghConfig(); if (!cfg) throw new Error('Configura GitHub primero');
-  ghStore.gh = new GH(cfg);
-  const have = new Set((await ghStore.all()).map(t => t.id));
-  const srv = await hasServer();
-  let src = [];
-  if (srv) { try { src = (await (await fetch('/api/store/trades', { cache: 'no-store' })).json()).trades; } catch {} }
-  const lt = await local.all('trades');
-  const byId = new Map([...lt, ...src].map(t => [t.id, t]));
-  const todo = [...byId.values()].filter(t => !have.has(t.id));
-  let n = 0;
-  for (const t of todo) {
-    for (const iid of t.images || []) {
-      let blob = (await local.get('images', iid))?.blob;
-      if (!blob && srv) { const r = await fetch('/api/store/images/' + iid); if (r.ok) blob = await r.blob(); }
-      if (blob) await ghStore.putImage(iid, blob);
-    }
-    await ghStore.put(t);
-    onStep && onStep(++n, todo.length);
-  }
-  return n;
-}
-
-// estado de la cuenta publicado por el PC o por la sincronización en la nube
-export async function ghLive() {
-  const cfg = ghConfig(); if (!cfg) return null;
-  try { const r = await new GH(cfg).getJSON('live/account.json'); return r?.data || null; } catch (e) { return { error: e.message }; }
-}
-
 // ---------------------------------------------------------------- selección de almacén
-let BACKEND = null; // 'github' | 'server' | 'local'
+let BACKEND = null; // 'server' | 'local'
 async function backend() {
   if (BACKEND) return BACKEND;
-  const cfg = ghConfig();
-  if (cfg) { ghStore.gh = new GH(cfg); return (BACKEND = 'github'); }
   if (await hasServer()) {
     try {
       const r = await fetch('/api/store/trades', { cache: 'no-store' });
@@ -224,7 +78,6 @@ export const db = {
     const b = await backend();
     if (b === 'local') return local.all(store);
     if (store !== 'trades') return [];
-    if (b === 'github') return (mirror = await ghStore.all());
     try {
       const { trades } = await (await fetch('/api/store/trades', { cache: 'no-store' })).json();
       localStorage.setItem('tradenote.tradesMirror', JSON.stringify(trades));
@@ -235,7 +88,6 @@ export const db = {
     const b = await backend();
     if (b === 'local') return local.get(store, id);
     if (store === 'trades') return (mirror || (await db.all('trades'))).find(t => t.id === id);
-    if (b === 'github') return ghStore.getImage(id);
     const r = await fetch('/api/store/images/' + id);
     return r.ok ? { id, blob: await r.blob() } : undefined;
   },
@@ -244,35 +96,25 @@ export const db = {
     if (b === 'local') return local.put(store, obj);
     if (store === 'trades') {
       if (mirror) { const i = mirror.findIndex(t => t.id === obj.id); i >= 0 ? (mirror[i] = obj) : mirror.push(obj); }
-      if (b === 'github') return ghStore.put(obj);
       return ok(await fetch('/api/store/trades/' + obj.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }));
     }
-    if (b === 'github') return ghStore.putImage(obj.id, obj.blob);
     return ok(await fetch('/api/store/images/' + obj.id, { method: 'PUT', headers: { 'Content-Type': obj.blob.type || 'image/webp' }, body: obj.blob }));
   },
   async del(store, id) {
     const b = await backend();
     if (b === 'local') return local.del(store, id);
     if (store === 'trades' && mirror) mirror = mirror.filter(t => t.id !== id);
-    if (b === 'github') return store === 'trades' ? ghStore.delTrade(id) : ghStore.delImage(id);
     return ok(await fetch(`/api/store/${store}/${id}`, { method: 'DELETE' }));
   },
   async imageURL(id) {
     const b = await backend();
     if (b === 'server') return '/api/store/images/' + id;
-    const r = b === 'github' ? await ghStore.getImage(id).catch(() => null) : await local.get('images', id);
+    const r = await local.get('images', id);
     return r ? URL.createObjectURL(r.blob) : '';
   },
   isShared: async () => (await backend()) !== 'local',
   where: backend,
 };
-
-// datos públicos generados por GitHub Actions (calendario y cotizaciones) para cuando no hay PC
-export async function staticData(name) {
-  const r = await fetch('data/' + name + '.json?t=' + Math.floor(Date.now() / 300000), { cache: 'no-store' });
-  if (!r.ok) throw new Error('sin datos publicados');
-  return r.json();
-}
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 

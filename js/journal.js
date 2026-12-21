@@ -1,6 +1,6 @@
 // Diario de trading: operaciones, capturas, estadísticas.
 import { db, uid, settings, esc, num, money, cls, modal, toast, lightbox, localInput, shrinkImage, fmtDate } from './util.js';
-import { equityChart, barsHTML, moneyShort } from './charts.js';
+import { equityChart, dailyChart, barsHTML, moneyShort } from './charts.js';
 
 const EMOTIONS = ['Tranquilo', 'Confiado', 'Ansioso', 'FOMO', 'Venganza', 'Miedo', 'Aburrido', 'Euforia'];
 const MISTAKES = ['Sin plan', 'Entrada temprana', 'Entrada tarde', 'Moví el SL', 'Cerré antes', 'Sobreapalancado', 'Contra tendencia', 'Operé noticia', 'Sobreoperé'];
@@ -60,6 +60,8 @@ export function stats(trades) {
 // ---------------------------------------------------------------- vista
 let filt = { month: new Date().toISOString().slice(0, 7), symbol: '', result: '', origin: '', q: '' };
 let jTab = 'ops'; // ops | estudio
+let chartMode = 'curva'; // curva | dias
+let showFilters = false;
 const urls = new Map(); // id imagen -> URL
 async function imgURL(id) {
   if (urls.has(id)) return urls.get(id);
@@ -86,23 +88,28 @@ export async function renderJournal(view) {
     <div class="page-head"><div><h1 class="page-title">Diario</h1><p class="page-sub">Cada operación con su captura, su plan y su lección</p></div><span class="spacer"></span>
       <div class="seg jtabs" id="jTabs"><button type="button" data-v="ops" class="${jTab === 'ops' ? 'on' : ''}">Operaciones</button><button type="button" data-v="estudio" class="${jTab === 'estudio' ? 'on' : ''}">📊 Estudio</button></div>
       <button class="btn primary d-only" id="jNew"><svg class="ic"><use href="#i-plus"/></svg>Operación</button></div>
-    <div class="filters" style="margin-bottom:16px">
-      <select id="fMonth"><option value="">Todos los meses</option>${months.map(m => `<option ${m === filt.month ? 'selected' : ''} value="${m}">${monthName(m)}</option>`).join('')}</select>
+    <div class="monthnav">
+      <button type="button" class="btn ghost sm" id="mPrev" aria-label="Mes anterior">‹</button>
+      <b>${filt.month ? monthName(filt.month) : 'Todos los meses'}</b>
+      <button type="button" class="btn ghost sm" id="mNext" aria-label="Mes siguiente" ${filt.month && filt.month >= new Date().toISOString().slice(0, 7) ? 'disabled' : ''}>›</button>
+      <button type="button" class="chip ${filt.month ? '' : 'on'}" id="mAll">Todo</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost sm" id="fToggle">⚙︎ Filtros${filt.symbol || filt.result || filt.origin || filt.q ? ' •' : ''}</button>
+    </div>
+    <div class="filters ${filt.symbol || filt.result || filt.origin || filt.q || showFilters ? '' : 'hide'}" id="fBox" style="margin-bottom:14px">
       <select id="fSym"><option value="">Todos los activos</option>${symbols.map(x => `<option ${x === filt.symbol ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
       <select id="fRes">
-        <option value="">Todas</option><option value="win" ${filt.result === 'win' ? 'selected' : ''}>Ganadoras</option>
-        <option value="loss" ${filt.result === 'loss' ? 'selected' : ''}>Perdedoras</option><option value="open" ${filt.result === 'open' ? 'selected' : ''}>Abiertas</option></select>
+        <option value="">Ganadoras y perdedoras</option><option value="win" ${filt.result === 'win' ? 'selected' : ''}>Solo ganadoras</option>
+        <option value="loss" ${filt.result === 'loss' ? 'selected' : ''}>Solo perdedoras</option><option value="open" ${filt.result === 'open' ? 'selected' : ''}>Abiertas</option></select>
       <select id="fOri"><option value="">Bot y manual</option><option value="bot" ${filt.origin === 'bot' ? 'selected' : ''}>🤖 Solo bot</option><option value="manual" ${filt.origin === 'manual' ? 'selected' : ''}>✋ Solo manual</option></select>
       <input id="fQ" placeholder="Buscar en notas…" value="${esc(filt.q)}" style="width:190px">
     </div>
 
-    <div class="grid g4">
-      ${stat('P&L neto', money(s.total), `${s.n} cerradas · ${s.open} abiertas`, cls(s.total))}
-      ${stat('Win rate', s.winRate === null ? '–' : num(s.winRate, 1) + '%', s.n ? `${Math.round((s.winRate / 100) * s.n)} G / ${s.n - Math.round((s.winRate / 100) * s.n)} P` : '')}
-      ${stat('Profit factor', s.pf === null ? '–' : s.pf === Infinity ? '∞' : num(s.pf), 'Ganancia bruta / pérdida bruta')}
-      ${stat('R promedio', s.avgR === null ? '–' : num(s.avgR) + 'R', 'Necesita entrada, SL y salida', cls(s.avgR))}
-      ${stat('Esperanza', s.expectancy === null ? '–' : money(s.expectancy), 'Por operación', cls(s.expectancy))}
-      ${stat('Máx. drawdown', money(s.maxDD), 'Sobre el P&L del filtro', s.maxDD < 0 ? 'down' : '')}
+    <div class="grid kpi4">
+      ${stat('Resultado', money(s.total), `${s.n} cerradas${s.open ? ` · ${s.open} abiertas` : ''}`, cls(s.total))}
+      ${stat('Aciertos', s.winRate === null ? '–' : num(s.winRate, 0) + '%', s.n ? `${Math.round((s.winRate / 100) * s.n)} ganadas de ${s.n}` : 'Sin operaciones cerradas')}
+      ${stat('Profit factor', s.pf === null ? '–' : s.pf === Infinity ? '∞' : num(s.pf), s.pf === null || s.pf === Infinity ? 'Ganado ÷ perdido' : `Ganas ${money(s.pf).replace('+', '')} por cada $1 perdido`, s.pf === null ? '' : s.pf >= 1 ? 'up' : 'down')}
+      ${stat('Peor caída', money(s.maxDD), 'Mayor bajada desde un máximo', s.maxDD < 0 ? 'down' : '')}
     </div>
     <div id="jBody"></div>`;
   const jb = view.querySelector('#jBody');
@@ -110,7 +117,7 @@ export async function renderJournal(view) {
   else {
     jb.innerHTML = `${botVsManual(list)}
     <div class="grid eqgrid" style="margin-top:14px">
-      <div class="card"><div class="row" style="margin-bottom:6px"><div class="section-title" style="margin:0">Curva de resultados</div><span class="spacer"></span>
+      <div class="card"><div class="row" style="margin-bottom:8px"><div class="seg mini" id="cMode"><button type="button" data-v="curva" class="${chartMode === 'curva' ? 'on' : ''}">Acumulado</button><button type="button" data-v="dias" class="${chartMode === 'dias' ? 'on' : ''}">Por día</button></div><span class="spacer"></span>
         <span class="dim" style="font-size:12.5px">${s.n} operaciones · <b class="${cls(s.total)}">${money(s.total)}</b></span></div><div id="eqChart"></div></div>
       <div class="card"><div class="section-title">${filt.month ? monthName(filt.month) : 'Mes actual'} por día</div><div id="heat"></div></div>
     </div>
@@ -118,7 +125,9 @@ export async function renderJournal(view) {
     <div class="row" style="margin:22px 0 10px"><div class="section-title" style="margin:0">Operaciones (${list.length})</div><span class="spacer"></span><span class="dim mouse-only" style="font-size:12.5px">📷 Arrastra una captura sobre una operación para agregarla</span></div>
     <div class="trades" id="tList">${list.length ? '' : `<div class="empty card">Aún no hay operaciones aquí. Pulsa <b>+</b> para registrar una.</div>`}</div>`;
 
-    equityChart(view.querySelector('#eqChart'), curvePoints(list));
+    const drawChart = () => chartMode === 'dias' ? dailyChart(view.querySelector('#eqChart'), dayPoints(list)) : equityChart(view.querySelector('#eqChart'), curvePoints(list));
+    drawChart();
+    view.querySelectorAll('#cMode button').forEach(b => b.onclick = () => { chartMode = b.dataset.v; view.querySelectorAll('#cMode button').forEach(x => x.classList.toggle('on', x === b)); drawChart(); });
     view.querySelector('#heat').innerHTML = heatmap(all, filt.month || new Date().toISOString().slice(0, 7));
 
     const tl = view.querySelector('#tList');
@@ -151,7 +160,11 @@ export async function renderJournal(view) {
   }
 
   const re = () => renderJournal(view);
-  view.querySelector('#fMonth').onchange = e => { filt.month = e.target.value; re(); };
+  const shiftMonth = k => { const [y, m] = (filt.month || new Date().toISOString().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + k, 15); filt.month = d.toISOString().slice(0, 7); re(); };
+  view.querySelector('#mPrev').onclick = () => shiftMonth(-1);
+  view.querySelector('#mNext').onclick = () => shiftMonth(1);
+  view.querySelector('#mAll').onclick = () => { filt.month = filt.month ? '' : new Date().toISOString().slice(0, 7); re(); };
+  view.querySelector('#fToggle').onclick = () => { showFilters = !showFilters; view.querySelector('#fBox').classList.toggle('hide', !showFilters); };
   view.querySelector('#fSym').onchange = e => { filt.symbol = e.target.value; re(); };
   view.querySelector('#fRes').onchange = e => { filt.result = e.target.value; re(); };
   view.querySelector('#fOri').onchange = e => { filt.origin = e.target.value; re(); };
@@ -165,6 +178,16 @@ export function curvePoints(list) {
   const closed = list.filter(t => t.status !== 'open' && netPnl(t) !== null && t.date).sort((a, b) => a.date.localeCompare(b.date));
   let acc = 0;
   return closed.map(t => { const p = netPnl(t); acc += p; return { v: +acc.toFixed(2), p, t: new Date(t.date), label: `${t.symbol || '—'} ${t.side === 'sell' ? 'venta' : 'compra'}${isBot(t) ? ' 🤖' : ''}` }; });
+}
+
+export function dayPoints(list) {
+  const by = new Map();
+  for (const t of list) {
+    if (t.status === 'open' || netPnl(t) === null || !t.date) continue;
+    const d = t.date.slice(0, 10), x = by.get(d) || { d, v: 0, n: 0 };
+    x.v += netPnl(t); x.n++; by.set(d, x);
+  }
+  return [...by.values()].sort((a, b) => a.d.localeCompare(b.d)).map(x => ({ ...x, v: +x.v.toFixed(2) }));
 }
 
 // ---------------------------------------------------------------- capturas rápidas (sin abrir el formulario)
@@ -288,6 +311,7 @@ function studyHTML(list) {
         <div><span>Duración media</span><b>${avgDur === null ? '–' : fmtDur(avgDur)}</b></div>
         <div><span>Mejor operación</span><b class="up">${money(Math.max(...closed.map(netPnl)))}</b></div>
         <div><span>Peor operación</span><b class="down">${money(Math.min(...closed.map(netPnl)))}</b></div>
+        <div><span>Promedio por operación</span><b class="${cls(s.expectancy)}">${money(s.expectancy)}</b></div>
       </div>
     </div>
     <div class="grid g2 studygrid" style="margin-top:14px">

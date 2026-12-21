@@ -1,5 +1,5 @@
 // Calendario económico estilo "Calendario completo".
-import { api, store, settings, saveSettings, esc, fmtTime, fmtDate, dayKey, TZ_ET, TZ_CO, modal, toast, hasServer, staticData } from './util.js';
+import { api, store, settings, saveSettings, esc, fmtTime, fmtDate, dayKey, TZ_ET, TZ_CO, modal, toast, hasServer } from './util.js';
 import { classify, tagOf, reactions, higherIsGood, CATS, FED_DECISIONS } from './events-kb.js';
 import { nextMeetings, shortDate } from './macro.js';
 
@@ -21,14 +21,8 @@ export async function loadCalendar(force = false) {
   }
   state.loading = (async () => {
     try {
-      let a, b;
-      if (await hasServer()) {
-        [a, b] = await Promise.allSettled([api('/api/calendar?week=this'), api('/api/calendar?week=next')]);
-      } else {
-        a = await Promise.allSettled([staticData('calendar')]).then(r => r[0]);
-        if (a.status === 'fulfilled' && !a.value.events?.length) a = { status: 'rejected', reason: new Error('El calendario publicado todavía está vacío.') };
-        b = { status: 'rejected' };
-      }
+      if (!(await hasServer())) throw new Error('Abre TradeNote desde el acceso directo del escritorio para descargar el calendario.');
+      const [a, b] = await Promise.allSettled([api('/api/calendar?week=this'), api('/api/calendar?week=next')]);
       if (a.status !== 'fulfilled') throw a.reason;
       const evs = [...a.value.events, ...(b.status === 'fulfilled' ? b.value.events : [])];
       const seen = new Set();
@@ -40,7 +34,8 @@ export async function loadCalendar(force = false) {
       state.error = a.value.stale ? 'Sin conexión: mostrando la última copia guardada.' : null;
       store('calCache', { t: Date.now(), s: { events: state.events, fetched: state.fetched, actualsAuto: state.actualsAuto, error: state.error } });
     } catch (err) {
-      state.error = err.message || String(err);
+      const msg = err.message || String(err);
+      state.error = /urlopen|Tunnel|Forbidden|timed out|HTTP Error|Errno|getaddrinfo/i.test(msg) ? 'No se pudo descargar el calendario. Revisa tu conexión a internet.' : msg;
       if (cached) Object.assign(state, cached.s, { error: state.error + ' Mostrando la última copia guardada.' });
     } finally {
       state.events.forEach(e => { if (!(e._d instanceof Date)) e._d = new Date(e.date); });
