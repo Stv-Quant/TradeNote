@@ -43,7 +43,7 @@ export async function renderMt5(view) {
   if (srv) { try { health = await api('/api/health', 8000); } catch {} }
   if (!health?.mt5) {
     if (!srv || !health) { body.innerHTML = setup(isPC() ? 'TradeNote no está abierto en el PC. Ábrelo desde el acceso directo <b>TradeNote</b> del escritorio.' : 'No se encuentra el PC. Revisa que esté encendido con TradeNote abierto y en la misma wifi.'); return; }
-    body.innerHTML = setup(health.mt5_pkg ? 'Abre MetaTrader 5 en el PC e inicia sesión en tu cuenta. TradeNote se conecta solo.' : 'Falta el conector de MT5. Reinstala TradeNote con el instalador más reciente.');
+    body.innerHTML = setup(health.mt5_msg ? esc(health.mt5_msg) : 'Abre MetaTrader 5 en el PC e inicia sesión en tu cuenta. TradeNote se conecta solo.');
     timer = setInterval(async () => { const h = await api('/api/health', 6000).catch(() => null); if (h?.mt5) renderMt5(view); }, 8000);
     return;
   }

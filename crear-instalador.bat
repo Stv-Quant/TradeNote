@@ -46,11 +46,15 @@ if exist "dist\TradeNote" rmdir /s /q "dist\TradeNote"
 set "R=%CD%"
 "%VPY%" -m PyInstaller --noconfirm --clean --log-level WARN --windowed --name TradeNote ^
   --icon "%R%\icons\tradenote.ico" --distpath "%R%\dist" --workpath "%R%\build\pyi" --specpath "%R%\build" ^
-  --paths "%R%" --hidden-import MetaTrader5 --hidden-import mt5sync ^
+  --paths "%R%" --hidden-import mt5sync --hidden-import numpy --collect-all MetaTrader5 --collect-submodules numpy ^
   --add-data "%R%\index.html;." --add-data "%R%\sw.js;." --add-data "%R%\manifest.webmanifest;." ^
   --add-data "%R%\css;css" --add-data "%R%\js;js" --add-data "%R%\fonts;fonts" --add-data "%R%\icons;icons" ^
   "%R%\server.py" || goto :error
 if not exist "dist\TradeNote\TradeNote.exe" goto :error
+if not exist "dist\TradeNote\_internal\numpy" (
+  echo   El paquete quedo sin numpy: el conector de MT5 no funcionaria.
+  goto :error
+)
 
 rem ---- 4. Instalador con Inno Setup (gratis); si no se puede, un .zip portable
 echo   [3/4] Creando el instalador...

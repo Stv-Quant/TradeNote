@@ -223,27 +223,74 @@ def get_quotes():
 
 
 # ---------------------------------------------------------------- MT5
+MT5_IMPORT_ERR = ""
 try:
     import MetaTrader5 as mt5  # type: ignore
     MT5_PKG = True
-except Exception:
+except Exception as _e:
     mt5 = None
     MT5_PKG = False
+    MT5_IMPORT_ERR = "%s: %s" % (type(_e).__name__, _e)
 
 _mt5_lock = threading.RLock()
 
 
+def _mt5_terminals():
+    """Rutas de terminal64.exe: primero los MT5 abiertos ahora, luego los instalados en Program Files."""
+    found = []
+    if os.name == "nt":
+        import subprocess
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-Process terminal64 -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }"],
+                capture_output=True, text=True, timeout=8, creationflags=0x08000000)
+            found += [x.strip() for x in out.stdout.splitlines() if x.strip()]
+        except Exception:
+            pass
+        import glob
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", ""),
+                     os.path.join(os.environ.get("APPDATA", ""), "MetaQuotes")):
+            if base:
+                found += glob.glob(os.path.join(base, "*", "terminal64.exe"))
+    return list(dict.fromkeys(found))
+
+
+_mt5_state = {"path": None, "next_try": 0}
+
+
 def mt5_ready():
     if not MT5_PKG:
-        return False, "Falta el paquete de Python: pip install MetaTrader5"
+        return False, "No se pudo cargar el conector de MT5 (%s). Reinstala TradeNote con el instalador nuevo." % MT5_IMPORT_ERR
     with _mt5_lock:
-        if mt5.terminal_info() is not None:
+        if mt5.terminal_info() is not None and mt5.account_info() is not None:
             return True, ""
-        path = os.environ.get("MT5_PATH")
-        ok = mt5.initialize(path) if path else mt5.initialize()
-        if not ok:
-            return False, "No se pudo conectar al terminal MT5 (abrelo e inicia sesion). Error: %s" % (mt5.last_error(),)
-        return True, ""
+        if time.time() < _mt5_state["next_try"]:
+            return False, _mt5_state.get("msg", "Buscando MetaTrader 5...")
+        tries = [os.environ.get("MT5_PATH") or _mt5_state["path"]] + [None] + _mt5_terminals()
+        err = None
+        for path in dict.fromkeys(tries):
+            if path is False:
+                continue
+            try:
+                mt5.shutdown()
+            except Exception:
+                pass
+            ok = mt5.initialize(path) if path else mt5.initialize()
+            if ok and mt5.account_info() is not None:
+                _mt5_state["path"] = path
+                return True, ""
+            err = mt5.last_error()
+        code = err[0] if err else 0
+        if code in (-10003, -10005):
+            msg = ("MetaTrader 5 esta abierto pero no deja conectarse. Si abriste MT5 'como administrador', "
+                   "abrelo normal (o abre TradeNote tambien como administrador).")
+        elif code == -6:
+            msg = "MetaTrader 5 no tiene una cuenta conectada. Inicia sesion en tu cuenta dentro de MT5."
+        else:
+            msg = "No encuentro MetaTrader 5 abierto. Abrelo e inicia sesion en tu cuenta (error %s)." % (err,)
+        _mt5_state.update(next_try=time.time() + 6, msg=msg)
+        return False, msg
 
 
 _offset = {"h": None}
